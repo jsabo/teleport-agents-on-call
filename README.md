@@ -1,0 +1,415 @@
+# Respond to an alert with a fresh, disposable Teleport Beam — not a standing agent
+
+A minimal bot — permitted to create a
+[Teleport Beam](https://www.beams.run/docs/) (a short-lived sandbox VM with its own
+identity) and to hand it read access, nothing more — turns one alert into one
+investigation. [HolmesGPT](https://github.com/HolmesGPT/holmesgpt),
+an open source SRE agent, runs inside that Beam, reads the cluster, and files a Teleport
+Access Request naming the exact fix. A person approves it, the Beam makes that one change,
+and the Beam expires on its own. The next alert gets its own new Beam, with its own identity
+— never a Beam spawned from the last one.
+
+That last point is the reason this exists as its own pattern. A Beam *can* create its own
+successor Beam, but a chain of them is capped at 8 links and a Beam's own lifetime is about
+11 hours — so self-renewal tops out around three days, not a standing deployment. A spawner
+that is never itself a Beam has no such ceiling: every Beam it creates starts a fresh,
+independent identity, so it can keep responding to alerts indefinitely.
+
+**Want a person to hand the agent one incident by hand instead?** See
+[teleport-sre-agents-beams](https://github.com/jsabo/teleport-sre-agents-beams).
+**Want the agent to run the investigation itself, with no Beam and no per-incident
+sandbox?** See [teleport-sre-agents-k8s](https://github.com/jsabo/teleport-sre-agents-k8s).
+This repo sits between them: unattended like the second, but every response gets the
+first's fully recorded, individually revocable sandbox.
+
+## What you'll see
+
+1. You break a workload with `kubectl apply`, through Teleport: a container killed for
+   using too much memory, a volume that fills up, a typo in a ConfigMap name.
+2. You fire a stand-in alert (`fire-alert.sh`, until a real trigger such as PagerDuty or
+   AWS Security Hub replaces it). The spawner creates a Beam and starts the investigation
+   in it — nobody runs `tsh beams add` by hand.
+3. The Beam reads the cluster through Teleport, works out the root cause, and files a
+   Teleport Access Request naming the exact change.
+4. You approve it in the Teleport Web UI.
+5. The Beam makes that one change, and the workload is healthy again.
+6. The Beam expires on its own. The audit log shows every tool call, the request, and who
+   approved it — each tied to that one Beam's own identity, not to the spawner.
+
+```mermaid
+flowchart LR
+  alert([Alert]) -- fire-alert.sh --> spawner
+  subgraph spawnerhost [Standing process]
+    spawner[Spawner bot<br/>never itself a Beam]
+  end
+  spawner -- tsh beams add --> tp[Teleport]
+  tp -- creates --> beam
+  subgraph beamvm [Teleport Beam, one per alert]
+    holmes[HolmesGPT]
+  end
+  beam -.-> holmes
+  holmes -- tsh mcp connect --> tp
+  you([You]) -- approve --> tp
+  tp -- tunnel opened from the cluster --> app
+  subgraph k8s [Kubernetes cluster]
+    app[Teleport Application Service] --> mcp[kubernetes-mcp-server]
+    mcp -- the Beam's own Teleport token --> api[Kubernetes API and RBAC]
+  end
+```
+
+## Quickstart: a demo cluster on your machine
+
+The quickstart creates a local Kubernetes cluster named `demo` with
+[kind](https://kind.sigs.k8s.io/), connects it to Teleport, and runs the spawner on your
+machine. To use a cluster you already have, see [Use your own cluster](#use-your-own-cluster).
+
+You need:
+
+- A Teleport 19 cluster, for example a [Beams](https://www.beams.run/) tenant. `tsh` and
+  `tctl` signed in (`tsh login --proxy=<your tenant>`) as a user who can create roles, apps,
+  bots, join tokens and phases.
+- Docker, [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation), `kubectl`,
+  Helm and `jq`.
+
+### 1. Get the repository and set two variables
+
+```bash
+git clone https://github.com/jsabo/teleport-agents-on-call.git
+cd teleport-agents-on-call
+PROXY=<your tenant>      # for example example.beams.run
+CLUSTER=demo
+```
+
+Run every command below from this directory, in this shell.
+
+### 2. Create the roles and the spawner's identity
+
+```bash
+tctl create -f teleport/roles.yaml
+tctl create -f teleport/spawner.yaml
+tctl create -f demo/roles.yaml
+```
+
+| Role | Give it to |
+|---|---|
+| `beam-spawner` | only the bot `on-call-spawner` (step 2 does this) |
+| `sre-agent` | the bot `on-call-spawner`, so it can delegate it to each Beam it creates (step 2) — not given to any human here |
+| `sre-agent-write` | nobody: only an approved request grants it |
+| `sre-agent-approver` | the people who approve changes |
+| `sre-demo-operator` | the people who run the demo: break and watch the demo workloads through Teleport |
+
+Add `sre-agent-approver` and `sre-demo-operator` to yourself. For a local user (password or
+passkey), this keeps your other roles:
+
+```bash
+me=$(tsh status --format=json | jq -r .active.username)
+roles=$(tctl get "users/$me" --format=json | jq -r '.[0].spec.roles | join(",")')
+tctl users update "$me" --set-roles="$roles,sre-agent-approver,sre-demo-operator"
+```
+
+With SSO, map the roles in your identity provider instead. Then sign out and in again, so
+your certificate carries the new roles:
+
+```bash
+tsh logout --proxy=$PROXY && tsh login --proxy=$PROXY
+```
+
+### 3. Create the demo cluster and connect it
+
+```bash
+sed "s/TELEPORT_PROXY/$PROXY/" demo/kind.yaml | kind create cluster --config=-
+kubectl --context kind-demo apply -f demo/namespaces.yaml
+helm upgrade --install sre-mcp cluster/sre-mcp --kube-context kind-demo \
+  --namespace sre-mcp --create-namespace \
+  --set cluster=$CLUSTER --set teleportProxy=$PROXY \
+  -f demo/values.yaml
+```
+
+Run a Teleport agent in the cluster. It joins with a token that expires after 15 minutes
+and opens a tunnel out to Teleport:
+
+```bash
+helm repo add teleport https://charts.releases.teleport.dev && helm repo update
+token=$(tctl tokens add --type=kube,app --ttl=15m --format=text)
+helm install teleport-sre-agent teleport/teleport-kube-agent --version 19.0.1 \
+  --kube-context kind-demo --namespace teleport-sre-agent --create-namespace \
+  --set 'roles=kube\,app' --set proxyAddr=$PROXY:443 --set authToken="$token" \
+  --set kubeClusterName=$CLUSTER --set labels.sre-demo=enabled \
+  --set "appResources[0].labels.mcp-cluster=$CLUSTER"
+sed "s/KUBE_CLUSTER/$CLUSTER/g" cluster/mcp-app.yaml | tctl create
+```
+
+### 4. Start the spawner
+
+Read back the one-time registration secret and render its `tbot` config:
+
+```bash
+secret=$(tctl get token/on-call-spawner --format=json | jq -r '.[0].status.bound_keypair.registration_secret')
+mkdir -p ~/.tbot/on-call-spawner
+sed -e "s/PROXY_HOST/$PROXY/" -e "s|TBOT_HOME_DIR|$HOME/.tbot/on-call-spawner|g" \
+  spawner/tbot.yaml > ~/.tbot/on-call-spawner/tbot.yaml
+```
+
+In its own terminal, left running for the rest of this demo:
+
+```bash
+tbot start -c ~/.tbot/on-call-spawner/tbot.yaml --registration-secret="$secret"
+```
+
+Once it's joined, `tctl get token/on-call-spawner --format=json` shows an empty
+`registration_secret` in another terminal — it's been consumed, and the keypair in
+`~/.tbot/on-call-spawner/storage` is now the spawner's durable identity across restarts.
+
+### 5. Build the Beam image
+
+```bash
+tsh phase apply -f beams/on-call-agent.yaml
+```
+
+This builds a Beams phase in two layers: `on-call-agent-tools` installs HolmesGPT on the
+default Beams image, and `on-call-agent` adds `agent/`. It takes about 2½ minutes.
+`agent/clusters.yaml` already lists the `demo` cluster.
+
+## Demo scenarios
+
+Each demo namespace holds one common failure. Any of them works for the demo:
+
+| Namespace | What you see | Root cause | The fix the agent requests |
+|---|---|---|---|
+| `demo-oomkill` | CrashLoopBackOff, OOMKilled | the container needs 200 MiB, its limit is 128Mi | raise the memory limit |
+| `demo-image-pull` | ImagePullBackOff | the image tag does not exist | set a valid tag |
+| `demo-disk-full` | CrashLoopBackOff, "No space left on device" in the log | writes a 64 MiB index to a cache volume capped at 16Mi | raise the volume's `sizeLimit` |
+| `demo-bad-config` | CreateContainerConfigError | refers to ConfigMap `app-confg`; the real one is `app-config` | correct the reference |
+| `demo-readiness` | Running but 0/1 Ready; the Service has no endpoints | the readiness probe checks port 8080, nginx listens on 80 | point the probe at port 80 |
+| `demo-pending` | Pending, FailedScheduling: Insufficient cpu | requests 64 CPUs | lower the CPU request |
+
+## Run the demo
+
+Keep three windows open:
+
+| Window | What it shows |
+|---|---|
+| A terminal on your machine | the broken pods, then the fix landing |
+| A shell watching the spawner | `fire-alert.sh` output, and the Beam it creates |
+| The Teleport Web UI | the request to approve, then the Audit Log |
+
+1. **Break the workloads.** On your machine, sign in to the demo cluster through Teleport,
+   break all six, and watch one:
+
+   ```bash
+   tsh kube login demo
+   kubectl apply -f demo/scenarios/
+   kubectl -n demo-disk-full get pods -w
+   ```
+
+   Watch one namespace at a time: `sre-demo-operator` reaches only the `demo-*` namespaces,
+   so `kubectl get pods -A` is refused.
+
+2. **Fire the alert.** In a second terminal, with the spawner's `tbot` still running:
+
+   ```bash
+   ./spawner/fire-alert.sh demo-disk-full
+   ```
+
+   This prints the new Beam's ID and starts HolmesGPT investigating inside it. To watch:
+
+   ```bash
+   tsh beams ssh <beam-id>
+   ```
+
+   HolmesGPT reads the cluster, works out the root cause, files one access request listing
+   the exact change, and stops. It ends with the request ID, when it expires, the reason,
+   and the two lines for the next step:
+
+   ```text
+   Fix filed as Teleport access request:
+
+    • Request ID: <request ID>
+    • Access Expires: Fri, 04 Dec 2026 13:54:36 UTC
+    • Reason: increase spec.template.spec.volumes[name=cache].emptyDir.sizeLimit on
+      Deployment demo-disk-full/search from 16Mi to 128Mi
+
+   Once approved, run:
+
+    tsh request show <request ID> > request.txt
+    tsh login --request-id=<request ID>
+   ```
+
+3. **Approve.** In the Web UI, open Access Requests, read the reason, and approve it. Or:
+
+   ```bash
+   tsh request review --approve --reason="<why>" <request ID>
+   ```
+
+   The request expires 30 minutes after the Beam filed it, approved or not.
+
+4. **Apply.** In the Beam's shell (`tsh beams ssh <beam-id>`), run the two lines the agent
+   printed, then ask it to apply the fix:
+
+   ```bash
+   tsh request show <request ID> > request.txt
+   tsh login --request-id=<request ID>
+   holmes ask -n --refresh-toolsets --file request.txt "This access request was approved. Apply it."
+   ```
+
+   Your first terminal shows the new pod start and turn Ready.
+
+**Reset for the next demo.** Apply the scenarios again, all of them or one file, as often as
+you like:
+
+```bash
+kubectl apply -f demo/scenarios/
+```
+
+## Where to see what happened
+
+| What | Where |
+|---|---|
+| Every tool call, its arguments, and whether it was allowed | Web UI: Audit Log, MCP events — tied to that Beam's own `bot-beam-<id>`, never the spawner |
+| Each request, its reason, and who reviewed it | Web UI: Access Requests, and the Audit Log |
+| A summary of the session, with anything risky flagged | Web UI: Audit, Session Recordings ([Agentic Session Summaries](https://www.beams.run/docs/security/agentic-session-summaries/)) |
+| Which Beam responded to which alert | `fire-alert.sh`'s own output, by timestamp against the Audit Log's `CreateBeam` event — Teleport doesn't yet let a caller attach a label at creation time, so this is a manual correlation, not a built-in field |
+| Each Kubernetes API call the Beam makes | the cluster's API audit log, if enabled, as `teleport-oidc:bot-beam-<id>` |
+
+## Use your own cluster
+
+The steps are the same as the quickstart, with four differences. You need admin `kubectl`
+access and the ability to configure the cluster's API server.
+
+1. **Name it.** Set `CLUSTER=<name>`, for example its name in `tsh kube ls`, and point
+   `kubectl` at it.
+2. **Make its API server trust Teleport** instead of quickstart step 3. Follow
+   [docs/kubernetes-trust.md](docs/kubernetes-trust.md) for self-managed clusters, EKS, AKS
+   or GKE.
+3. **Choose the namespaces the agent may fix.** Create your namespaces and replace
+   `-f demo/values.yaml` with `--set 'remediateNamespaces={payments,checkout}'`.
+4. **Serve only the app.** Use your cluster's context instead of `kind-demo`, create the
+   token with `--type=app`, and install the agent with `--set roles=app`, without
+   `kubeClusterName` and `labels`.
+
+Then add the cluster to `agent/clusters.yaml`: uncomment the example and put the cluster's
+name in all three places. Re-run `tsh phase apply -f beams/on-call-agent.yaml`; Beams
+created afterward can reach it.
+
+## Make it real
+
+- **A real alert, not `fire-alert.sh`.** The spawner only needs `tsh beams add`; anything
+  that can run that command when it receives an alert can replace this script — a PagerDuty
+  webhook receiver, or a poller reading AWS Security Hub findings. Neither is built here yet.
+- **Approve from Slack or Teams:** add an
+  [access request plugin](https://goteleport.com/docs/identity-governance/access-request-plugins/).
+- **Stop one response mid-investigation:** `tctl lock --user=bot-beam-<id>` blocks that one
+  Beam's identity everywhere, without touching the spawner or any other Beam.
+- **Stop the spawner itself:** `tctl lock --user=bot-on-call-spawner` — no new Beams get
+  created; Beams already running are unaffected.
+- **Model and cost:** `agent/model_list.yaml` sets the model, `claude-sonnet-5` through the
+  Beams LLM Gateway.
+
+## How it works
+
+1. **The spawner holds only what it needs to create a Beam and hand it `sre-agent`.**
+   Teleport can only ever delegate roles the caller already holds — there's no way to hand
+   a Beam a role you don't have yourself (`lib/delegation/roles.go:61-62`). So the spawner's
+   bot holds `beam-spawner` (create on kind `beam`) and `sre-agent` (the role each Beam
+   gets). Holding `sre-agent` means the spawner *could* read clusters directly or file its
+   own Access Request, the same as any other holder of that role — but the spawner process
+   itself only ever calls `tsh beams add`. The honest version of this: the grant is as wide
+   as the thing it delegates, even though the behavior is narrower.
+2. **Every alert gets its own Beam, with its own identity.** `fire-alert.sh` calls
+   `tsh beams add --roles=sre-agent`, which creates a new Beam holding only the `sre-agent`
+   role — the same read-only role the two sibling repos use. The spawner is never itself a
+   Beam, so each one it creates is independent: locking, auditing, or revoking one has no
+   effect on any other.
+3. **One path to each cluster.** The Helm chart `cluster/sre-mcp` runs
+   kubernetes-mcp-server in the cluster, and Teleport serves it as the MCP app
+   `sre-mcp-<cluster>`. HolmesGPT's own Kubernetes and shell tools are off; its only route
+   to a cluster is `tsh mcp connect sre-mcp-<cluster>`.
+4. **Writes need an approved request.** The Beam files a Teleport Access Request for the
+   role `sre-agent-write` on one cluster's app, with every change in the reason. A person
+   approves or denies it. An approval lasts at most 30 minutes.
+5. **Every call runs as the Beam, not the spawner.** Teleport adds a token for the caller
+   to each request, valid for at most 10 minutes. The Kubernetes API sees
+   `teleport-oidc:bot-beam-<id>` in the groups `teleport-oidc:<role>` — never the spawner's
+   own identity.
+
+| Who | Can read | Can change |
+|---|---|---|
+| The spawner | holds the grant to, but by design never calls `tsh mcp connect` or `tsh request create` itself | creates Beams, nothing else it actually does |
+| A Beam it creates | workloads, events and logs in every connected cluster, not Secrets | nothing |
+| The same Beam with an approved `sre-agent-write` | the same | workloads in the listed namespaces of one cluster, for up to 30 minutes |
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `fire-alert.sh` fails with a permission error | the spawner's `tbot` isn't running, or its identity file at `~/.tbot/on-call-spawner/identity` is stale. Check the `tbot` process and its log. |
+| `tctl get token/on-call-spawner` still shows a `registration_secret` after step 4 | `tbot` hasn't joined yet. Check it's pointed at the right proxy and the token name matches. |
+| `invalid access request "<id>"` from `tsh login --request-id` | the request expired, 30 minutes after it was created. Fire the alert again. |
+| HolmesGPT says the write tools are missing | the request isn't approved yet, or the apply step was skipped. Check with the reviewer. |
+| A tool call fails with 401 | the API server doesn't accept the token: check the API server trust, and that the Application Service is v19. |
+| A tool call fails with 403 naming `teleport-oidc:bot-beam-<id>` | Kubernetes RBAC refused it: a namespace not in `remediateNamespaces`, or a Secret. |
+| Your own `kubectl` returns Forbidden | `sre-demo-operator` reaches only the `demo-*` namespaces, one at a time. |
+
+## Uninstall
+
+```bash
+pkill -f 'tbot start -c .*on-call-spawner'
+tctl rm bot/on-call-spawner
+tctl rm token/on-call-spawner
+tsh phase rm on-call-agent
+tsh phase rm on-call-agent-tools
+helm uninstall teleport-sre-agent -n teleport-sre-agent --kube-context kind-demo
+tctl rm app/sre-mcp-demo
+kind delete cluster --name demo
+tctl rm role/sre-agent-write
+tctl rm role/sre-agent-approver
+tctl rm role/sre-agent
+tctl rm role/sre-demo-operator
+tctl rm role/beam-spawner
+rm -rf ~/.tbot/on-call-spawner
+```
+
+A role still on your own certificate can't be deleted cleanly — sign out and in again first
+if `tctl rm role/...` fails on your own roles.
+
+## Limits
+
+- Teleport has no field for tagging a Beam with which alert triggered it at creation time.
+  Correlating "which Beam responded to which alert" today means matching `fire-alert.sh`'s
+  own log line against the Audit Log's `CreateBeam` event by timestamp.
+- The write group may update and scale Deployments, StatefulSets and DaemonSets and delete
+  Pods. It cannot read Secrets, change ConfigMaps or RBAC, or create anything. Edit
+  `cluster/sre-mcp/templates/rbac.yaml` to allow more.
+- `fire-alert.sh` is a stand-in for one incident at a time. It doesn't deduplicate: firing
+  the same alert twice before the first Beam finishes creates two Beams investigating the
+  same namespace.
+
+## Tested with
+
+Teleport 19 (Beams) with `tsh`/`tctl` 19.0.2, `tbot` 19.0.2, HolmesGPT 0.49.0,
+kubernetes-mcp-server v0.1.3, the `teleport-kube-agent` chart 19.0.1, `claude-sonnet-5`,
+Helm 4.3.1, and kind v0.33.0 (Kubernetes v1.37.0).
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `teleport/roles.yaml` | Roles `sre-agent`, `sre-agent-write`, `sre-agent-approver` |
+| `teleport/spawner.yaml` | Role `beam-spawner`, the bot `on-call-spawner`, and its `bound_keypair` join token |
+| `spawner/tbot.yaml` | The spawner's `tbot` configuration |
+| `spawner/fire-alert.sh` | The stand-in trigger: creates one Beam per alert and starts the investigation |
+| `beams/on-call-agent.yaml` | The Beams phase: HolmesGPT and `agent/` |
+| `agent/clusters.yaml` | The clusters the agent can reach: one MCP server each |
+| `agent/config.yaml` | HolmesGPT: the model, the skill, the shell allow-list, toolsets off |
+| `agent/model_list.yaml` | The model, through the Beams LLM Gateway |
+| `agent/skills/teleport-change-request/SKILL.md` | How the agent requests a change and applies an approved one |
+| `agent/holmesgpt.sh` | Raises HolmesGPT's per-command memory cap so `tsh` can run |
+| `cluster/sre-mcp/` | Helm chart: kubernetes-mcp-server and the Kubernetes RBAC for both groups |
+| `cluster/mcp-app.yaml` | The Teleport MCP app for one cluster, with the token header |
+| `cluster/apiserver/authentication-config.yaml` | API server configuration for self-managed clusters |
+| `docs/kubernetes-trust.md` | Trusting Teleport's tokens on self-managed clusters, EKS, AKS and GKE |
+| `demo/kind.yaml` | The quickstart cluster, with its API server trusting Teleport |
+| `demo/namespaces.yaml` | The six demo namespaces, each opened to the demo presenter's role |
+| `demo/roles.yaml` | Role `sre-demo-operator`: break and watch the demo workloads through Teleport |
+| `demo/scenarios/` | The six broken workloads, one file each |
+| `demo/values.yaml` | Chart values that open the demo namespaces to approved changes |

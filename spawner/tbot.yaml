@@ -1,0 +1,26 @@
+# The spawner's tbot configuration: joins once with the registration secret
+# from teleport/spawner.yaml, then renews its own certificate from the
+# keypair it generates in storage. Fill in your proxy address and a
+# directory to hold its state (see the README), then run:
+#
+#   tbot start -c tbot.yaml --registration-secret=<secret>   # first join only
+#   tbot start -c tbot.yaml                                  # every run after
+#
+# Leave it running: fire-alert.sh needs its identity file to stay fresh.
+version: v2
+proxy_server: PROXY_HOST:443
+onboarding:
+  join_method: bound_keypair
+  token: on-call-spawner
+# The keypair tbot generates on first join is the spawner's durable
+# identity across restarts. Memory storage would force a fresh
+# registration secret every restart, which defeats a standing spawner.
+storage:
+  type: directory
+  path: TBOT_HOME_DIR/storage
+services:
+  # Writes the bot's current certificate to TBOT_HOME_DIR/identity.
+  - type: identity
+    destination:
+      type: directory
+      path: TBOT_HOME_DIR

@@ -1,0 +1,59 @@
+# The spawner's Teleport identity: the role that lets it create Beams, a
+# second role it holds only so it can hand sre-agent down to each one, the
+# bot that holds both, and the bound_keypair join token the bot's tbot uses.
+# Apply with: tctl create -f teleport/spawner.yaml
+#
+# Why the bot needs sre-agent too: CreateBeam can only delegate roles the
+# caller itself already holds (lib/delegation/roles.go:61-62,
+# AllDelegatableRoles starts from the caller's own standing roles and only
+# ever narrows that set). There's no way to hand out a role you don't have —
+# this is the same containment rule that applies to a human starting a Beam
+# in the sibling repos ("you can give a Beam only roles you hold"), here
+# applied to a bot. Holding sre-agent means the spawner *could* call
+# `tsh mcp connect` or file its own Access Request directly, same as any
+# other sre-agent holder — but the spawner process only ever calls
+# `tsh beams add`; it has the grant to delegate, not a reason to use it
+# itself.
+#
+# bound_keypair fits because the spawner isn't tied to any particular cloud
+# or cluster: it's a plain process that creates a Beam on a trigger. The
+# server generates a one-time registration secret
+# (.status.bound_keypair.registration_secret) the first time you read the
+# token back; tbot's first join consumes it and registers a keypair in its
+# own storage, which is the durable identity across restarts.
+kind: role
+version: v8
+metadata:
+  name: beam-spawner
+  description: Create Beams on an incident trigger.
+spec:
+  allow:
+    rules:
+      - resources: [beam]
+        verbs: [create]
+  deny: {}
+---
+kind: bot
+version: v1
+metadata:
+  name: on-call-spawner
+spec:
+  roles: [beam-spawner, sre-agent]
+---
+kind: token
+version: v2
+metadata:
+  name: on-call-spawner
+spec:
+  roles: [Bot]
+  bot_name: on-call-spawner
+  join_method: bound_keypair
+  bound_keypair:
+    onboarding: {}
+    # A join after the bot's certificate has expired (an outage over an
+    # hour) is a "recovery". The default mode, standard, allows a limited
+    # number of these ever; relaxed drops the count but still demands the
+    # private key and a valid join state. The spawner is a standing process
+    # that may restart, so relaxed avoids it permanently locking itself out.
+    recovery:
+      mode: relaxed
