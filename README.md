@@ -15,12 +15,13 @@ successor Beam, but a chain of them is capped at 8 links and a Beam's own lifeti
 that is never itself a Beam has no such ceiling: every Beam it creates starts a fresh,
 independent identity, so it can keep responding to alerts indefinitely.
 
-**Want a person to hand the agent one incident by hand instead?** See
-[teleport-sre-agents-beams](https://github.com/jsabo/teleport-sre-agents-beams).
-**Want the agent to run the investigation itself, with no Beam and no per-incident
-sandbox?** See [teleport-sre-agents-k8s](https://github.com/jsabo/teleport-sre-agents-k8s).
-This repo sits between them: unattended like the second, but every response gets the
-first's fully recorded, individually revocable sandbox.
+**Related patterns.** If you'd rather hand the agent one incident by hand and watch it
+work step by step, see
+[teleport-sre-agents-beams](https://github.com/jsabo/teleport-sre-agents-beams): a
+person starts a Beam and drives each step themselves. If you'd rather the agent check
+continuously from inside your own Kubernetes cluster, with no Beams involved at all, see
+[teleport-sre-agents-k8s](https://github.com/jsabo/teleport-sre-agents-k8s): a standing
+bot checks on a schedule, and a person only approves the fix.
 
 ## What you'll see
 
@@ -207,8 +208,8 @@ Keep three windows open:
 
 2. **Fire the alert.** In a second terminal, with the spawner's `tbot` still running,
    set `PROXY` again (it's a new shell) and export it as `TELEPORT_PROXY` — `tsh`
-   needs it to pick a cluster when using an identity file; without it, `tsh
-   --identity also requires --proxy` (`tool/tsh/common/tsh.go:1795`):
+   needs it to pick a cluster when using an identity file; without it, `tsh` fails
+   with "tsh --identity also requires --proxy":
 
    ```bash
    export TELEPORT_PROXY=<your tenant>
@@ -297,9 +298,14 @@ created afterward can reach it.
 
 ## Make it real
 
-- **A real alert, not `fire-alert.sh`.** The spawner only needs `tsh beams add`; anything
-  that can run that command when it receives an alert can replace this script — a PagerDuty
-  webhook receiver, or a poller reading AWS Security Hub findings. Neither is built here yet.
+- **A real alert, not `fire-alert.sh`.** The planned replacement: the spawner polls
+  PagerDuty's own API on a short interval — no model call in that poll, just a cheap list
+  of newly triggered incidents, so the polling interval and the cost of running the agent
+  are no longer tied together. Each real incident still gets exactly one Beam. Once the
+  Beam has PagerDuty access too, it can pull the incident's own details (title, service,
+  alert payload) instead of being told a namespace by hand, and can leave a note on the
+  incident once the fix lands — closing the loop in the tool the on-call engineer already
+  watches. Not built here yet.
 - **Approve from Slack or Teams:** add an
   [access request plugin](https://goteleport.com/docs/identity-governance/access-request-plugins/).
 - **Stop one response mid-investigation:** `tctl lock --user=bot-beam-<id>` blocks that one
@@ -313,17 +319,16 @@ created afterward can reach it.
 
 1. **The spawner holds only what it needs to create a Beam and hand it `sre-agent`.**
    Teleport can only ever delegate roles the caller already holds — there's no way to hand
-   a Beam a role you don't have yourself (`lib/delegation/roles.go:61-62`). So the spawner's
+   a Beam a role you don't have yourself. So the spawner's
    bot holds `beam-spawner` (create on kind `beam`) and `sre-agent` (the role each Beam
    gets). Holding `sre-agent` means the spawner *could* read clusters directly or file its
    own Access Request, the same as any other holder of that role — but the spawner process
    itself only ever calls `tsh beams add`. The honest version of this: the grant is as wide
    as the thing it delegates, even though the behavior is narrower.
 2. **Every alert gets its own Beam, with its own identity.** `fire-alert.sh` calls
-   `tsh beams add --roles=sre-agent`, which creates a new Beam holding only the `sre-agent`
-   role — the same read-only role the two sibling repos use. The spawner is never itself a
-   Beam, so each one it creates is independent: locking, auditing, or revoking one has no
-   effect on any other.
+   `tsh beams add --roles=sre-agent`, which creates a new Beam holding only the read-only
+   `sre-agent` role. The spawner is never itself a Beam, so each one it creates is
+   independent: locking, auditing, or revoking one has no effect on any other.
 3. **One path to each cluster.** The Helm chart `cluster/sre-mcp` runs
    kubernetes-mcp-server in the cluster, and Teleport serves it as the MCP app
    `sre-mcp-<cluster>`. HolmesGPT's own Kubernetes and shell tools are off; its only route

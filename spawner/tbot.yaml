@@ -9,7 +9,7 @@
 # `tbot start -c <file>` (no subcommand) runs the "legacy", config-file-driven
 # start command, which has no `--registration-secret` flag — that flag exists
 # only on the newer per-output subcommands (`tbot start identity ...`). The
-# env var above is read by both (lib/tbot/bot/onboarding/config.go:121-156).
+# env var above is read by both.
 #
 # Leave it running: fire-alert.sh needs its identity file to stay fresh.
 version: v2

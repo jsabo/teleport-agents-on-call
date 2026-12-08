@@ -9,8 +9,8 @@
 #
 # TELEPORT_PROXY must also be set: `tsh --identity` alone isn't enough to
 # pick a cluster — tsh fails with "tsh --identity also requires --proxy"
-# without it (tool/tsh/common/tsh.go:1795). `tsh beams exec`'s shell isn't a
-# login shell, so /etc/profile.d/holmesgpt.sh (the TOOL_MEMORY_LIMIT_MB fix,
+# without it. `tsh beams exec`'s shell isn't a login shell, so
+# /etc/profile.d/holmesgpt.sh (the TOOL_MEMORY_LIMIT_MB fix,
 # agent/holmesgpt.sh) never runs there either — exported explicitly below.
 set -euo pipefail
 
