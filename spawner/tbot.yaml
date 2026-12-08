@@ -3,8 +3,13 @@
 # keypair it generates in storage. Fill in your proxy address and a
 # directory to hold its state (see the README), then run:
 #
-#   tbot start -c tbot.yaml --registration-secret=<secret>   # first join only
-#   tbot start -c tbot.yaml                                  # every run after
+#   TBOT_REGISTRATION_SECRET=<secret> tbot start -c tbot.yaml   # first join only
+#   tbot start -c tbot.yaml                                     # every run after
+#
+# `tbot start -c <file>` (no subcommand) runs the "legacy", config-file-driven
+# start command, which has no `--registration-secret` flag — that flag exists
+# only on the newer per-output subcommands (`tbot start identity ...`). The
+# env var above is read by both (lib/tbot/bot/onboarding/config.go:121-156).
 #
 # Leave it running: fire-alert.sh needs its identity file to stay fresh.
 version: v2
@@ -20,7 +25,12 @@ storage:
   path: TBOT_HOME_DIR/storage
 services:
   # Writes the bot's current certificate to TBOT_HOME_DIR/identity.
+  # allow_reissue is required because the bot has
+  # direct_unscoped_role_assignment: true (teleport/spawner.yaml) — without
+  # it, every renewal fails: "requires reissuable credentials. Add
+  # allow_reissue: true to this service's configuration."
   - type: identity
+    allow_reissue: true
     destination:
       type: directory
       path: TBOT_HOME_DIR

@@ -205,9 +205,13 @@ Keep three windows open:
    Watch one namespace at a time: `sre-demo-operator` reaches only the `demo-*` namespaces,
    so `kubectl get pods -A` is refused.
 
-2. **Fire the alert.** In a second terminal, with the spawner's `tbot` still running:
+2. **Fire the alert.** In a second terminal, with the spawner's `tbot` still running,
+   set `PROXY` again (it's a new shell) and export it as `TELEPORT_PROXY` — `tsh`
+   needs it to pick a cluster when using an identity file; without it, `tsh
+   --identity also requires --proxy` (`tool/tsh/common/tsh.go:1795`):
 
    ```bash
+   export TELEPORT_PROXY=<your tenant>
    ./spawner/fire-alert.sh demo-disk-full
    ```
 
@@ -342,7 +346,9 @@ created afterward can reach it.
 
 | Symptom | Cause and fix |
 |---|---|
+| `fire-alert.sh` fails with `tsh --identity also requires --proxy` | `TELEPORT_PROXY` isn't set in this terminal — see step 2 of [Run the demo](#run-the-demo). |
 | `fire-alert.sh` fails with a permission error | the spawner's `tbot` isn't running, or its identity file at `~/.tbot/on-call-spawner/identity` is stale. Check the `tbot` process and its log. |
+| A `tsh` command inside a Beam exits with a Go out-of-memory crash | `tsh beams exec` doesn't run a login shell, so `/etc/profile.d/holmesgpt.sh` (which raises `TOOL_MEMORY_LIMIT_MB`) never sources there — `fire-alert.sh` exports it inline for this reason. If you change the payload, keep that export, or switch to an interactive `tsh beams ssh`, which is a login shell. |
 | `tctl get token/on-call-spawner` still shows a `registration_secret` after step 4 | `tbot` hasn't joined yet. Check it's pointed at the right proxy and the token name matches. |
 | `invalid access request "<id>"` from `tsh login --request-id` | the request expired, 30 minutes after it was created. Fire the alert again. |
 | HolmesGPT says the write tools are missing | the request isn't approved yet, or the apply step was skipped. Check with the reviewer. |
