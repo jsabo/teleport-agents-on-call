@@ -2,12 +2,20 @@
 
 This is the setup for the PagerDuty spike: proving `tsh mcp login` can hold a
 usable OAuth credential against PagerDuty's own MCP server before any of that
-gets wired into the spawner or a Beam. Nothing here is built yet — this is the
-prerequisite, not the feature.
+gets wired into the spawner or a Beam. Nothing here is wired into the spawner
+yet — this is the prerequisite, not the feature.
 
 PagerDuty hosts its own [Model Context Protocol](https://modelcontextprotocol.io/)
 (MCP) server; there's nothing to install. The only thing to set up is an OAuth
-2.1 client PagerDuty will hand a token to.
+2.1 client PagerDuty will hand a token to, and a Teleport role that lets a
+user see PagerDuty's tools.
+
+**Use Classic User OAuth, not Scoped OAuth.** PagerDuty's registration screen
+offers both. Scoped OAuth looks like the right choice — it has a granular
+per-resource scope picker — but as of December 2026 its tokens are rejected
+outright by `mcp.pagerduty.com` (`403 invalid_token`), independent of client
+confidentiality, account entitlement, or requested scope. See
+[Troubleshooting](#troubleshooting) below.
 
 ## What you do in PagerDuty (needs your own login — no API path for this part)
 
@@ -25,49 +33,66 @@ So spike traffic never touches anything real on the account:
 - Note the service's ID (visible in its URL, `.../services/<ID>`) — hand it
   over once you have it.
 
-### 2. Register the OAuth app
+### 2. Register the OAuth app as Classic User OAuth
 
 - **Integrations → Developer Tools → App Registration** → **My Apps** → **New App**.
 - Give it a name (e.g. `teleport-agents-on-call spike`) and a short description.
 - Open the app, go to **Functionality**, add OAuth functionality, and choose
-  **Scoped OAuth**.
-- **Clear the "Confidential client" checkbox.** `tsh mcp login` is a CLI
-  running PKCE — a public client, no secret to store. (This choice is
-  permanent: "You cannot change the client type after you create the client.")
-- **Scopes:** pick the minimal read-only scopes that cover incidents and
-  services — nothing in `ai-agents` or any write scope. We only need the
-  `incident-discovery` tool group for this spike (listing/triaging incidents),
-  not `full-tools`. PagerDuty's docs don't enumerate exact Scoped-OAuth scope
-  names outside their console, so pick whatever's named for incident/service
-  read access when you're in the scope picker — flag me if it's ambiguous.
+  **Classic User OAuth** (not Scoped OAuth — see the warning above).
+- **Permission Scope: Read.** Classic OAuth has no granular per-resource
+  picker; this is the broadest "read everything" grant, narrowed in practice
+  by the Teleport role below, which only exposes the read-only `browse_*`
+  tools regardless of what the PagerDuty token itself permits.
 - **Redirect URL:** `http://127.0.0.1:3118/callback` — exactly this, nothing
-  else. PagerDuty requires `127.0.0.1` (not `localhost`) for a client with no
-  secret, and `tsh mcp login --callback-port 3118` listens on exactly that
-  loopback address and path (confirmed from Teleport's own source,
+  else. PagerDuty requires `127.0.0.1` (not `localhost`), and
+  `tsh mcp login --callback-port 3118` listens on exactly that loopback
+  address and path (confirmed from Teleport's own source,
   `tool/tsh/common/mcp_login.go`: the redirect URI it builds is always
   `http://<loopback>:<port>/callback`, no other path accepted).
-- **Save.** Because it's a non-confidential client, the credentials screen
-  shows only a **Client ID** — no secret. That's expected.
+- **Save.** Classic OAuth always issues a client secret — there is no
+  non-confidential option for this client type. Copy both the Client ID and
+  the secret; the secret is shown once.
 
 ### 3. Hand these back over
 
-- The Client ID
+- The Client ID and secret
 - The Service ID from step 1
 
 ## What I'll do once I have those
 
-1. Run `tsh mcp login https://mcp.pagerduty.com/mcp?tool_groups=incident-discovery --client-id=<id> --callback-port=3118` from my own session — this opens a browser for you to approve the PagerDuty consent screen once, then stores the resulting credential through Teleport's own external-credential store.
-2. Confirm a basic read call works (e.g. listing incidents on the throwaway service) through that stored credential.
-3. Then — the actual point of the spike — check whether that same stored credential is usable by a **non-interactive** identity (the spawner bot, or a Beam), since that's unconfirmed and gates whether this design works at all.
+1. Create a Teleport `app` resource pointing at
+   `mcp+https://mcp.pagerduty.com/mcp?tool_groups=full-tools` with
+   `spec.mcp.oauth.mode: required`, `client_id` set to yours, and labeled so
+   the existing `teleport-mcp-beams` agent picks it up.
+2. Run `tsh mcp login pagerduty --client-secret` — this opens a browser once
+   for you to approve the PagerDuty consent screen, then stores the resulting
+   credential through Teleport's own external-credential store.
+3. Create a Teleport role scoped to just this app, allowing only the
+   `browse_*` tool names (PagerDuty's read-only tools), and add it to a test
+   user. Without this, `tools/list` comes back empty — see
+   [Troubleshooting](#troubleshooting).
+4. Confirm a basic read call works (e.g. `browse_incidents` against the
+   throwaway service) through that stored credential.
+5. Then — the actual point of the spike — check whether that same stored
+   credential is usable by a **non-interactive** identity (the spawner bot, or
+   a Beam), since that's unconfirmed and gates whether this design works at
+   all for anything but a human running `tsh` by hand.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Every call returns `403 {"error": "invalid_token", ...}`, even right after a clean browser consent | You registered a **Scoped OAuth** app. Its tokens are valid — `api.pagerduty.com` accepts them — but `mcp.pagerduty.com` rejects them outright. The token's `aud` claim never includes the MCP server's resource URL, regardless of the `resource=` parameter sent during the OAuth flow. This matches a known, still-open PagerDuty issue ([pagerduty-mcp-server#169](https://github.com/PagerDuty/pagerduty-mcp-server/issues/169)) about their Protected Resource Metadata and Authorization Server Metadata disagreeing on the token issuer. Re-register as Classic User OAuth instead. |
+| `tools/list` returns `{"tools": []}`, with no error, even though `initialize` succeeded | Almost always a Teleport role gap, not a PagerDuty problem: Teleport's `mcp.tools` allow-list is a regex match against tool names, and it's easy to have an existing role (e.g. one written for a Kubernetes MCP server) whose patterns don't match PagerDuty's own tool names (`browse_*`/`manage_*`). Check which roles apply to this app via its labels, and confirm at least one has a pattern that matches, e.g. `mcp.tools: ["^browse_.*$"]`. A `tsh login` that reuses an already-valid certificate won't pick up a newly added role — `tsh logout` first, then `tsh login` again. |
+| The browser shows the **old** app's Client ID in the PagerDuty consent screen after you registered a new app | The Application Service agent serving this app (`teleport-mcp-beams`) can cache a stale copy of the app resource. `tsh mcp logout <app>` clears the stored *credential*, not the agent's cached config — restart the agent instead. |
 
 ## Reference
 
 | Thing | Value |
 |---|---|
 | MCP server URL (US) | `https://mcp.pagerduty.com/mcp` |
-| Tool group for this spike | `incident-discovery` — curated read-only triage tools |
-| Tool groups to avoid for now | `ai-agents` (needs a write scope), `full-tools` (broader than we need) |
-| Client type | Scoped OAuth, non-confidential (PKCE, no secret) |
+| Client type | Classic User OAuth (confidential; always issues a secret) |
 | Redirect URI | `http://127.0.0.1:3118/callback` |
+| Tool naming | `browse_*` (read-only), `manage_*` (write) — consolidated multi-action tools, not one tool per verb |
 
-Sources: PagerDuty's own docs for [the MCP server](https://docs.pagerduty.com/ai-automation/advance/pagerduty-mcp-server), [OAuth functionality](https://docs.pagerduty.com/developer/oauth-functionality), and [app registration](https://docs.pagerduty.com/developer/register-an-app).
+Sources: PagerDuty's own docs for [the MCP server](https://docs.pagerduty.com/ai-automation/advance/pagerduty-mcp-server), [OAuth functionality](https://docs.pagerduty.com/developer/oauth-functionality), and [app registration](https://docs.pagerduty.com/developer/register-an-app); [pagerduty-mcp-server#169](https://github.com/PagerDuty/pagerduty-mcp-server/issues/169) for the Scoped OAuth bug.
