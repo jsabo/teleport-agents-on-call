@@ -73,10 +73,17 @@ So spike traffic never touches anything real on the account:
    [Troubleshooting](#troubleshooting).
 4. Confirm a basic read call works (e.g. `browse_incidents` against the
    throwaway service) through that stored credential.
-5. Then — the actual point of the spike — check whether that same stored
-   credential is usable by a **non-interactive** identity (the spawner bot, or
-   a Beam), since that's unconfirmed and gates whether this design works at
-   all for anything but a human running `tsh` by hand.
+
+**Confirmed, same day: this works for the spawner and every Beam it creates, not just
+an interactive human.** Run step 2 with `--identity=~/.tbot/on-call-spawner/identity`
+instead of your own login — a browser still opens for you to click "Allow" once, but
+the resulting credential files under the spawner bot's own identity
+(`bot-on-call-spawner`), not yours. From then on, `tsh beams add` automatically carries
+that credential into every Beam the spawner creates (Teleport's own credential-sync
+mechanism, not anything built here) — no re-authentication inside the Beam, ever. The
+only other thing needed: the bot resource itself (`tctl get bot/on-call-spawner`) and
+`beam-spawner`'s own `delegation.roles` both need the PagerDuty role from step 3 added
+alongside their existing roles, same as any other role grant.
 
 ## Troubleshooting
 

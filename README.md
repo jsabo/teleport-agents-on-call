@@ -305,12 +305,14 @@ created afterward can reach it.
   Beam has PagerDuty access too, it can pull the incident's own details (title, service,
   alert payload) instead of being told a namespace by hand, and can leave a note on the
   incident once the fix lands — closing the loop in the tool the on-call engineer already
-  watches. Not built here yet, but the prerequisite is: Teleport App Access can already
-  proxy PagerDuty's own OAuth-protected MCP server, the same way it proxies the
-  Kubernetes one, confirmed with a human identity
-  ([docs/pagerduty-oauth-setup.md](docs/pagerduty-oauth-setup.md)). Still unconfirmed:
-  whether the same stored credential works for a non-interactive identity like the
-  spawner or a Beam, which is what wiring this in for real requires.
+  watches. Not built here yet, but every prerequisite is now confirmed working
+  ([docs/pagerduty-oauth-setup.md](docs/pagerduty-oauth-setup.md)): Teleport App Access
+  can proxy PagerDuty's own OAuth-protected MCP server, the same way it proxies the
+  Kubernetes one, and a human only has to click through PagerDuty's OAuth consent
+  screen once, ever — as long as that one click happens under the spawner bot's own
+  identity, `tsh beams add` automatically carries the resulting credential into every
+  Beam the spawner creates afterward, with no re-authentication inside the Beam. What's
+  missing is only the polling logic itself.
 - **Approve from Slack or Teams:** add an
   [access request plugin](https://goteleport.com/docs/identity-governance/access-request-plugins/).
 - **Stop one response mid-investigation:** `tctl lock --user=bot-beam-<id>` blocks that one
