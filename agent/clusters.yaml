@@ -19,6 +19,14 @@ mcp_servers:
         TELEPORT_PROXY: "{{ env.TELEPORT_PROXY }}"
         TELEPORT_CLUSTER: "{{ env.TELEPORT_CLUSTER }}"
         TELEPORT_TOOLS_VERSION: "off"
+  # Read-only, same as every Kubernetes entry above — the role delegated to
+  # the Beam (pagerduty-mcp-readonly, teleport/pagerduty.yaml) only exposes
+  # browse_*, regardless of what this connection could otherwise do.
+  pagerduty:
+    description: PagerDuty incidents, through Teleport.
+    config:
+      <<: *tsh
+      args: [mcp, connect, pagerduty]
   # prod-east:
   #   description: Kubernetes cluster prod-east, through Teleport.
   #   config:

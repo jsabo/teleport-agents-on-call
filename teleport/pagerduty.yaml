@@ -1,28 +1,55 @@
 # Connect PagerDuty's own MCP server to Teleport. See docs/pagerduty-oauth-setup.md
-# for the OAuth app registration this depends on. Apply with:
+# for the two OAuth app registrations this depends on. Apply with:
 #   tctl create -f teleport/pagerduty.yaml
 #
-# mcp-cluster: demo reuses the Application Service already running inside the
-# quickstart's kind cluster (installed in step 3 of the README) — the same
-# label its appResources matcher uses for the Kubernetes sre-mcp app. No
-# second agent is needed: that Application Service already has outbound
+# Two separate PagerDuty apps, not one: PagerDuty's Classic OAuth scope
+# (Read vs Read/Write) is fixed at registration and can't be edited or
+# escalated afterward, and Teleport's own role-based access can only narrow
+# what a stored token already permits, never grant more than PagerDuty
+# itself issued. So the spawner's connection and the trigger's connection
+# are necessarily two different PagerDuty apps and two different Teleport
+# app resources, each with its own client ID.
+#
+# mcp-cluster: demo reuses the Application Service already running inside
+# the quickstart's kind cluster (installed in step 3 of the README) — the
+# same label its appResources matcher uses for the Kubernetes sre-mcp app.
+# No second agent is needed: that Application Service already has outbound
 # internet access, which is all proxying to mcp.pagerduty.com requires.
 kind: app
 version: v3
 metadata:
   name: pagerduty
-  description: PagerDuty's hosted MCP server. Reads standing; incident creation held by the demo trigger role only.
+  description: PagerDuty's hosted MCP server, read-only. Held by the spawner and every Beam it creates.
   labels:
     mcp-cluster: demo
+    pagerduty-role: readonly
     teleport.icon: mcp
 spec:
   uri: "mcp+https://mcp.pagerduty.com/mcp?tool_groups=full-tools"
   mcp:
     oauth:
       mode: required
-      client_id: REPLACE_WITH_YOUR_CLIENT_ID
+      client_id: REPLACE_WITH_YOUR_READONLY_CLIENT_ID
       callback_port: 3118
       scopes: [read]
+---
+kind: app
+version: v3
+metadata:
+  name: pagerduty-trigger
+  description: PagerDuty's hosted MCP server, read/write. Held only by whoever creates incidents.
+  labels:
+    mcp-cluster: demo
+    pagerduty-role: trigger
+    teleport.icon: mcp
+spec:
+  uri: "mcp+https://mcp.pagerduty.com/mcp?tool_groups=full-tools"
+  mcp:
+    oauth:
+      mode: required
+      client_id: REPLACE_WITH_YOUR_READWRITE_CLIENT_ID
+      callback_port: 3119
+      scopes: [write]
 ---
 # Held by the spawner bot and every Beam it creates: read-only PagerDuty
 # tools (browse_*), nothing else. The spawner's own poll loop and a Beam's
@@ -35,25 +62,25 @@ metadata:
 spec:
   allow:
     app_labels:
-      mcp-cluster: demo
+      pagerduty-role: readonly
     mcp:
       tools: ["^browse_.*$"]
   deny: {}
 ---
-# Held only by the person running the demo, never by the spawner or a Beam:
-# creates and updates PagerDuty incidents (manage_incidents covers create,
-# update, add_note, add_responders and start_workflow as one tool — there's
-# no finer-grained split). Used by spawner/trigger-incident.sh to fire a real
-# alert instead of running fire-alert.sh by hand.
+# Held only by whoever creates incidents, never by the spawner or a Beam:
+# manage_incidents covers create, update, add_note, add_responders and
+# start_workflow as one tool — there's no finer-grained split. Used by
+# spawner/trigger-incident.sh to fire a real alert instead of running
+# fire-alert.sh by hand.
 kind: role
 version: v8
 metadata:
-  name: pagerduty-mcp-demo-trigger
-  description: Create demo incidents through the pagerduty MCP app.
+  name: pagerduty-mcp-trigger
+  description: Create incidents through the pagerduty-trigger MCP app.
 spec:
   allow:
     app_labels:
-      mcp-cluster: demo
+      pagerduty-role: trigger
     mcp:
       tools: ["^manage_incidents$"]
   deny: {}

@@ -276,6 +276,39 @@ kubectl apply -f demo/scenarios/
 | Which Beam responded to which alert | `fire-alert.sh`'s own output, by timestamp against the Audit Log's `CreateBeam` event — Teleport doesn't yet let a caller attach a label at creation time, so this is a manual correlation, not a built-in field |
 | Each Kubernetes API call the Beam makes | the cluster's API audit log, if enabled, as `teleport-oidc:bot-beam-<id>` |
 
+## Trigger it with a real PagerDuty incident
+
+`fire-alert.sh` is a stand-in. This is the real thing: a standing poll loop watches
+PagerDuty for newly triggered incidents and creates a Beam for each one, with no human
+running anything by hand. Needs a PagerDuty account; see
+[docs/pagerduty-oauth-setup.md](docs/pagerduty-oauth-setup.md) for the one-time setup,
+then:
+
+```bash
+tctl create -f teleport/pagerduty.yaml
+```
+
+Start the poll loop, left running the same way as the spawner's `tbot`:
+
+```bash
+TELEPORT_PROXY=$PROXY PAGERDUTY_SERVICE_ID=<your service ID> ./spawner/poll-pagerduty.sh
+```
+
+Break a workload as usual, then fire a real incident instead of running `fire-alert.sh`:
+
+```bash
+PAGERDUTY_SERVICE_ID=<your service ID> ./spawner/trigger-incident.sh demo-disk-full
+```
+
+Within one poll interval, a Beam appears — same as before, but this time it starts from
+the incident alone: it reads the incident through PagerDuty's own tools to learn which
+namespace and cluster it concerns, then investigates and files the request exactly as it
+already does today. Approve and apply the same way.
+
+Not built: the Beam leaving a note on the incident once the fix lands. It would need its
+own narrow PagerDuty write grant on the Beam's delegated role, on top of the Kubernetes
+one it already requests — a small addition, not done this round.
+
 ## Use your own cluster
 
 The steps are the same as the quickstart, with four differences. You need admin `kubectl`
@@ -298,21 +331,8 @@ created afterward can reach it.
 
 ## Make it real
 
-- **A real alert, not `fire-alert.sh`.** The planned replacement: the spawner polls
-  PagerDuty's own API on a short interval — no model call in that poll, just a cheap list
-  of newly triggered incidents, so the polling interval and the cost of running the agent
-  are no longer tied together. Each real incident still gets exactly one Beam. Once the
-  Beam has PagerDuty access too, it can pull the incident's own details (title, service,
-  alert payload) instead of being told a namespace by hand, and can leave a note on the
-  incident once the fix lands — closing the loop in the tool the on-call engineer already
-  watches. Not built here yet, but every prerequisite is now confirmed working
-  ([docs/pagerduty-oauth-setup.md](docs/pagerduty-oauth-setup.md)): Teleport App Access
-  can proxy PagerDuty's own OAuth-protected MCP server, the same way it proxies the
-  Kubernetes one, and a human only has to click through PagerDuty's OAuth consent
-  screen once, ever — as long as that one click happens under the spawner bot's own
-  identity, `tsh beams add` automatically carries the resulting credential into every
-  Beam the spawner creates afterward, with no re-authentication inside the Beam. What's
-  missing is only the polling logic itself.
+- **A real alert, not `fire-alert.sh`:** done — see
+  [Trigger it with a real PagerDuty incident](#trigger-it-with-a-real-pagerduty-incident).
 - **Approve from Slack or Teams:** add an
   [access request plugin](https://goteleport.com/docs/identity-governance/access-request-plugins/).
 - **Stop one response mid-investigation:** `tctl lock --user=bot-beam-<id>` blocks that one
@@ -372,18 +392,23 @@ created afterward can reach it.
 
 ```bash
 pkill -f 'tbot start -c .*on-call-spawner'
+pkill -f 'poll-pagerduty.sh'
 tctl rm bot/on-call-spawner
 tctl rm token/on-call-spawner
 tsh phase rm on-call-agent
 tsh phase rm on-call-agent-tools
 helm uninstall teleport-sre-agent -n teleport-sre-agent --kube-context kind-demo
 tctl rm app/sre-mcp-demo
+tctl rm app/pagerduty
+tctl rm app/pagerduty-trigger
 kind delete cluster --name demo
 tctl rm role/sre-agent-write
 tctl rm role/sre-agent-approver
 tctl rm role/sre-agent
 tctl rm role/sre-demo-operator
 tctl rm role/beam-spawner
+tctl rm role/pagerduty-mcp-readonly
+tctl rm role/pagerduty-mcp-trigger
 rm -rf ~/.tbot/on-call-spawner
 ```
 
@@ -414,8 +439,11 @@ Helm 4.3.1, and kind v0.33.0 (Kubernetes v1.37.0).
 |---|---|
 | `teleport/roles.yaml` | Roles `sre-agent`, `sre-agent-write`, `sre-agent-approver` |
 | `teleport/spawner.yaml` | Role `beam-spawner`, the bot `on-call-spawner`, and its `bound_keypair` join token |
+| `teleport/pagerduty.yaml` | The `pagerduty` and `pagerduty-trigger` apps, and the read-only and trigger roles that control them |
 | `spawner/tbot.yaml` | The spawner's `tbot` configuration |
 | `spawner/fire-alert.sh` | The stand-in trigger: creates one Beam per alert and starts the investigation |
+| `spawner/poll-pagerduty.sh` | The real trigger: watches PagerDuty and creates one Beam per incident |
+| `spawner/trigger-incident.sh` | Fires a real PagerDuty incident, for `poll-pagerduty.sh` to pick up |
 | `beams/on-call-agent.yaml` | The Beams phase: HolmesGPT and `agent/` |
 | `agent/clusters.yaml` | The clusters the agent can reach: one MCP server each |
 | `agent/config.yaml` | HolmesGPT: the model, the skill, the shell allow-list, toolsets off |
@@ -426,6 +454,7 @@ Helm 4.3.1, and kind v0.33.0 (Kubernetes v1.37.0).
 | `cluster/mcp-app.yaml` | The Teleport MCP app for one cluster, with the token header |
 | `cluster/apiserver/authentication-config.yaml` | API server configuration for self-managed clusters |
 | `docs/kubernetes-trust.md` | Trusting Teleport's tokens on self-managed clusters, EKS, AKS and GKE |
+| `docs/pagerduty-oauth-setup.md` | Connecting PagerDuty's MCP server to Teleport |
 | `demo/kind.yaml` | The quickstart cluster, with its API server trusting Teleport |
 | `demo/namespaces.yaml` | The six demo namespaces, each opened to the demo presenter's role |
 | `demo/roles.yaml` | Role `sre-demo-operator`: break and watch the demo workloads through Teleport |
