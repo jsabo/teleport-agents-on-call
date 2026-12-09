@@ -17,6 +17,15 @@ outright by `mcp.pagerduty.com` (`403 invalid_token`), independent of client
 confidentiality, account entitlement, or requested scope. See
 [Troubleshooting](#troubleshooting) below.
 
+**Register it as a confidential client (with a secret), not a public one.**
+A non-confidential Classic OAuth client has no way to refresh its access
+token — PagerDuty's own docs say the user must log in again every time the
+30-day access token expires. A confidential client's token refreshes itself
+indefinitely and unattended: Teleport renews it automatically, server-side,
+roughly every 15 days, using PagerDuty's standard OAuth refresh grant
+(no `tsh`, no browser, no human) — see
+[Token lifetime and unattended operation](#token-lifetime-and-unattended-operation).
+
 ## What you do in PagerDuty (needs your own login — no API path for this part)
 
 PagerDuty's OAuth app registration is UI-only; it isn't exposed over their REST
@@ -84,6 +93,29 @@ mechanism, not anything built here) — no re-authentication inside the Beam, ev
 only other thing needed: the bot resource itself (`tctl get bot/on-call-spawner`) and
 `beam-spawner`'s own `delegation.roles` both need the PagerDuty role from step 3 added
 alongside their existing roles, same as any other role grant.
+
+## Token lifetime and unattended operation
+
+Checked against PagerDuty's own docs (`docs.pagerduty.com/developer/oauth-functionality`,
+"Token Lifetimes"), not tested live — this is a long-horizon policy question, not
+something worth faking with a shortened TTL.
+
+- Teleport refreshes the stored access token automatically, server-side, with no `tsh`
+  command and no human, roughly every 15 days (half of PagerDuty's 30-day access token
+  lifetime) — confirmed from source
+  (`lib/auth/userexternalcredentials/userexternalcredentialsv1/mcp_oauth.go:375-428`).
+  It correctly stores a rotated refresh token if one comes back, which PagerDuty's docs
+  say it always does.
+- PagerDuty's refresh token itself expires after 210 days of **no** refresh activity —
+  irrelevant here, since the spawner's polling design refreshes far more often than
+  that just by using the connection.
+- PagerDuty's docs also describe a "rolling refresh window of 3 years" for a Classic
+  User OAuth confidential client, and are ambiguous about whether that figure itself
+  keeps extending with continued use, or is a fixed ceiling from the original consent.
+  **Practically: this runs unattended indefinitely under normal operation.** The one
+  honest open question is whether a human needs to click "Allow" again once every 3
+  years if that figure turns out to be a hard cap — a world away from doing it per
+  incident, and not worth designing around further without asking PagerDuty support.
 
 ## Troubleshooting
 
