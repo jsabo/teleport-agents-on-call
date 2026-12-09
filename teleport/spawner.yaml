@@ -36,6 +36,10 @@
 # accepts: without it, the SSH-level check fails with "access denied to
 # beams connecting to <id>", separately from the beam/create RBAC above); it
 # has the grant to delegate, not a reason to use sre-agent itself.
+# pagerduty-mcp-readonly follows the identical rule: the bot holds it so it
+# can delegate it to each Beam, and because it's the same role the bot's own
+# spawner/poll-pagerduty.sh uses to read PagerDuty directly — see
+# teleport/pagerduty.yaml and docs/pagerduty-oauth-setup.md.
 #
 # bound_keypair fits because the spawner isn't tied to any particular cloud
 # or cluster: it's a plain process that creates a Beam on a trigger. The
@@ -66,7 +70,7 @@ spec:
     node_labels:
       '*': '*'
     delegation:
-      roles: [sre-agent]
+      roles: [sre-agent, pagerduty-mcp-readonly]
   deny: {}
 ---
 kind: bot
@@ -74,7 +78,7 @@ version: v1
 metadata:
   name: on-call-spawner
 spec:
-  roles: [beam-spawner, sre-agent]
+  roles: [beam-spawner, sre-agent, pagerduty-mcp-readonly]
   direct_unscoped_role_assignment: true
 ---
 kind: token
