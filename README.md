@@ -216,11 +216,8 @@ Keep three windows open:
    ./spawner/fire-alert.sh demo-disk-full
    ```
 
-   This prints the new Beam's ID and starts HolmesGPT investigating inside it. To watch:
-
-   ```bash
-   tsh beams ssh <beam-id>
-   ```
+   This prints the new Beam's ID and streams the investigation to this same terminal —
+   `fire-alert.sh` runs it in the foreground, so there's nothing separate to attach to.
 
    HolmesGPT reads the cluster, works out the root cause, files one access request listing
    the exact change, and stops. It ends with the request ID, when it expires, the reason,
@@ -248,13 +245,13 @@ Keep three windows open:
 
    The request expires 30 minutes after the Beam filed it, approved or not.
 
-4. **Apply.** In the Beam's shell (`tsh beams ssh <beam-id>`), run the two lines the agent
-   printed, then ask it to apply the fix:
+4. **Apply.** Teleport gates SSH access to a Beam by delegation-chain ownership, not by
+   role grants — only the spawner that created the Beam can open a session into it, so
+   the apply step runs through the spawner too, not a human `tsh beams ssh`:
 
    ```bash
-   tsh request show <request ID> > request.txt
-   tsh login --request-id=<request ID>
-   holmes ask -n --refresh-toolsets --file request.txt "This access request was approved. Apply it."
+   export TELEPORT_PROXY=<your tenant>
+   ./spawner/apply-fix.sh <beam-id> <request ID>
    ```
 
    Your first terminal shows the new pod start and turn Ready.
@@ -380,7 +377,8 @@ created afterward can reach it.
 |---|---|
 | `fire-alert.sh` fails with `tsh --identity also requires --proxy` | `TELEPORT_PROXY` isn't set in this terminal — see step 2 of [Run the demo](#run-the-demo). |
 | `fire-alert.sh` fails with a permission error | the spawner's `tbot` isn't running, or its identity file at `~/.tbot/on-call-spawner/identity` is stale. Check the `tbot` process and its log. |
-| A `tsh` command inside a Beam exits with a Go out-of-memory crash | `tsh beams exec` doesn't run a login shell, so `/etc/profile.d/holmesgpt.sh` (which raises `TOOL_MEMORY_LIMIT_MB`) never sources there — `fire-alert.sh` exports it inline for this reason. If you change the payload, keep that export, or switch to an interactive `tsh beams ssh`, which is a login shell. |
+| A `tsh` command inside a Beam exits with a Go out-of-memory crash | `tsh beams exec` doesn't run a login shell, so `/etc/profile.d/holmesgpt.sh` (which raises `TOOL_MEMORY_LIMIT_MB`) never sources there — `fire-alert.sh` and `spawner/apply-fix.sh` both export it inline for this reason. Keep that export if you change either payload. |
+| Your own `tsh beams ssh`/`exec` into a Beam fails with `ssh: unable to authenticate` | Teleport gates Beam SSH access by delegation-chain ownership, not by role grants — only the spawner that created the Beam can connect, even with `beam_labels`/`node_labels: {'*': '*'}` on your own role. Run the command as the spawner instead (`TELEPORT_IDENTITY_FILE=~/.tbot/on-call-spawner/identity tsh beams exec ...`), the same way `spawner/apply-fix.sh` does. |
 | `tctl get token/on-call-spawner` still shows a `registration_secret` after step 4 | `tbot` hasn't joined yet. Check it's pointed at the right proxy and the token name matches. |
 | `invalid access request "<id>"` from `tsh login --request-id` | the request expired, 30 minutes after it was created. Fire the alert again. |
 | HolmesGPT says the write tools are missing | the request isn't approved yet, or the apply step was skipped. Check with the reviewer. |
@@ -444,6 +442,7 @@ Helm 4.3.1, and kind v0.33.0 (Kubernetes v1.37.0).
 | `spawner/fire-alert.sh` | The stand-in trigger: creates one Beam per alert and starts the investigation |
 | `spawner/poll-pagerduty.sh` | The real trigger: watches PagerDuty and creates one Beam per incident |
 | `spawner/trigger-incident.sh` | Fires a real PagerDuty incident, for `poll-pagerduty.sh` to pick up |
+| `spawner/apply-fix.sh` | Applies an approved access request inside the Beam that filed it, via the spawner — only the Beam's own creator can open an SSH session into it |
 | `beams/on-call-agent.yaml` | The Beams phase: HolmesGPT and `agent/` |
 | `agent/clusters.yaml` | The clusters the agent can reach: one MCP server each |
 | `agent/config.yaml` | HolmesGPT: the model, the skill, the shell allow-list, toolsets off |
