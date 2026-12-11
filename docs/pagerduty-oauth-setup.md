@@ -6,11 +6,13 @@ reading an incident, creating one — gets the same audit trail and role-based a
 control as every other tool call in this repo, instead of a bare API key living outside
 Teleport's view.
 
-Two separate connections, not one: a read-only one, held by the spawner and every Beam
-it creates, and a read/write one, held only by whoever creates incidents. PagerDuty
-fixes a Classic OAuth app's scope at registration — Teleport's roles can narrow what a
-connection does, but never grant more than the PagerDuty app itself was given, so the
-two permission levels need two separate apps.
+Two separate PagerDuty apps, not one: PagerDuty fixes a Classic OAuth app's scope at
+registration — Teleport's roles can narrow what a connection does, but never grant more
+than the PagerDuty app itself was given, so a read-only app and a read/write app are
+required. Three connections use those two apps: the spawner connects to the read-only
+app (to investigate incidents, carried into every Beam it creates) and to the
+read/write app (so a Beam can leave a confirmation note once its fix lands); you
+connect to the read/write app too, under your own identity, to fire demo incidents.
 
 ## Prerequisites
 
@@ -52,8 +54,10 @@ tctl create -f teleport/pagerduty.yaml
 ```
 
 This creates both apps (`pagerduty`, `pagerduty-trigger`) and the two roles that
-control them: `pagerduty-mcp-readonly`, held by the spawner and every Beam it creates,
-and `pagerduty-mcp-trigger`, held only by whoever creates incidents.
+control them: `pagerduty-mcp-readonly` (read-only, `teleport/spawner.yaml` already
+delegates it to the spawner and every Beam it creates) and `pagerduty-mcp-trigger`
+(read/write, delegated the same way, plus held by whoever runs
+`trigger-incident.sh`).
 
 ## 3. Connect the read-only app, once
 
@@ -74,7 +78,23 @@ automatically about every two weeks
 and PagerDuty's refresh token only goes stale after 210 days of no activity — the
 spawner's own polling keeps it well inside that window.
 
-## 4. Connect the trigger app, once
+## 4. Connect the trigger app as the spawner too
+
+So that a Beam can leave a confirmation note on the incident it was given once its fix
+lands. This is a second, independent connection to the same app from step 1 — PagerDuty
+treats it as a separate grant from the one you make as yourself in step 5, each with its
+own stored token:
+
+```bash
+tsh mcp login pagerduty-trigger --identity=~/.tbot/on-call-spawner/identity \
+  --proxy=$PROXY --client-secret --callback-port=3119
+```
+
+Same client secret as step 1's trigger app, same one-time browser consent — this time
+approved under the spawner's identity, so it carries into every Beam the spawner
+creates, the same way step 3's read connection already does.
+
+## 5. Connect the trigger app as yourself, once
 
 Grant yourself `pagerduty-mcp-trigger` (keeping your existing roles), sign in again so
 your certificate carries it, then connect:
@@ -91,16 +111,18 @@ tsh mcp login pagerduty-trigger --client-secret --callback-port=3119
 This one logs in as you, not the spawner — only whoever runs `trigger-incident.sh`
 needs this connection.
 
-## 5. Confirm it
+## 6. Confirm it
 
 ```bash
 tsh mcp ls --identity=~/.tbot/on-call-spawner/identity --proxy=$PROXY
 tsh mcp ls
 ```
 
-`pagerduty` should appear in the first with `Allowed Tools: [^browse_.*$]`, and
-`pagerduty-trigger` in the second with `Allowed Tools: [^manage_incidents$]`. Continue
-with the main [README](../README.md) to wire this into the spawner's trigger.
+The first command should list both `pagerduty` (`Allowed Tools: [^browse_.*$]`) and
+`pagerduty-trigger` (`Allowed Tools: [^manage_incidents$]`) — the spawner's two
+connections from steps 3 and 4. The second should list `pagerduty-trigger` alone — your
+own connection from step 5. Continue with the main [README](../README.md) to wire this
+into the spawner's trigger.
 
 ## Troubleshooting
 

@@ -33,14 +33,15 @@ nothing else.
 4. **File one request** with that resource ID:
 
    ```
-   tsh request create --nowait --max-duration 15m --roles sre-agent-write \
+   tsh request create --nowait --max-duration 30m --roles sre-agent-write \
      --resource <resource ID> \
      --reason "<root cause>. Will call: <tool> <kind> <namespace>/<name>: set <field> from <old> to <new>"
    ```
 
    Put every call you will make in the reason, one after another. The
    reviewer approves the reason, so name the field, the old value and the new
-   value.
+   value. If you were given a PagerDuty incident ID, name it in the reason
+   too, so it carries forward to the apply step below.
 5. **Stop.** Do not wait, retry, file a second request, or ask for any other
    role. End your answer with the request ID, its `Access Expires` time from
    the output, the reason, and these two lines with the ID filled in, for
@@ -64,6 +65,10 @@ You are given the approved request as an attached file.
    and report the error; do not try a different change.
 4. Verify: read the workload again until it is healthy, or report that it
    is not. To wait, just read again; the shell cannot run `sleep`.
+
+If the reason names a PagerDuty incident ID, whoever ran you leaves a
+confirmation note on it as a separate step once this one finishes — not
+something to do yourself here.
 
 ## Rules
 

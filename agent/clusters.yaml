@@ -27,6 +27,15 @@ mcp_servers:
     config:
       <<: *tsh
       args: [mcp, connect, pagerduty]
+  # Write access, only to leave a confirmation note once a fix lands
+  # (spawner/apply-fix.sh's second holmes call) — the delegated role
+  # (pagerduty-mcp-trigger) can technically call more than add_note; see
+  # that role's own comment in teleport/pagerduty.yaml for why.
+  pagerduty-trigger:
+    description: Leave a note on a PagerDuty incident once its fix lands, through Teleport.
+    config:
+      <<: *tsh
+      args: [mcp, connect, pagerduty-trigger]
   # prod-east:
   #   description: Kubernetes cluster prod-east, through Teleport.
   #   config:

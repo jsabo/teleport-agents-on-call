@@ -7,8 +7,9 @@
 # Usage: TELEPORT_PROXY=<tenant> PAGERDUTY_SERVICE_ID=<id> spawner/poll-pagerduty.sh
 #
 # Needs the spawner's tbot running with its identity file fresh
-# (spawner/tbot.yaml), and the spawner bot holding pagerduty-mcp-readonly
-# (teleport/spawner.yaml, teleport/pagerduty.yaml).
+# (spawner/tbot.yaml), and the spawner bot holding pagerduty-mcp-readonly and
+# pagerduty-mcp-trigger (teleport/spawner.yaml, teleport/pagerduty.yaml) — the
+# second only so the Beam it creates can leave a note once its fix lands.
 set -euo pipefail
 
 service_id="${PAGERDUTY_SERVICE_ID:?set PAGERDUTY_SERVICE_ID to the PagerDuty service to watch}"
@@ -40,7 +41,8 @@ while true; do
     fi
     echo "New incident $incident_id — creating a Beam"
 
-    beam_id=$(tsh beams add --phase=on-call-agent --roles=sre-agent,pagerduty-mcp-readonly \
+    beam_id=$(tsh beams add --phase=on-call-agent \
+      --roles=sre-agent,pagerduty-mcp-readonly,pagerduty-mcp-trigger \
       --no-console --no-share-connected-accounts --format=json | jq -r .id)
     echo "Beam $beam_id created for incident $incident_id"
 

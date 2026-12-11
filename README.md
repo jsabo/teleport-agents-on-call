@@ -302,9 +302,15 @@ the incident alone: it reads the incident through PagerDuty's own tools to learn
 namespace and cluster it concerns, then investigates and files the request exactly as it
 already does today. Approve and apply the same way.
 
-Not built: the Beam leaving a note on the incident once the fix lands. It would need its
-own narrow PagerDuty write grant on the Beam's delegated role, on top of the Kubernetes
-one it already requests — a small addition, not done this round.
+Once the fix lands, the Beam leaves a confirmation note on the same incident, using
+the same `pagerduty-trigger` connection the demo's `trigger-incident.sh` already
+needs. `spawner/apply-fix.sh` does this as a second, separate step: the approved
+request's own resource scoping hides every app but the one cluster it named, so the
+Beam drops the request once the fix is verified and asks again, this time with
+PagerDuty visible. PagerDuty's `manage_incidents` tool covers create, update and
+add_note as one tool name, with no finer split, so this is also the only way to
+reach add_note: the Beam holding it could technically call the other actions too.
+Accepted as the cost of PagerDuty's own tool design, not hidden behind a wrapper.
 
 ## Use your own cluster
 

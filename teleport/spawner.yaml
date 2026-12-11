@@ -41,6 +41,15 @@
 # spawner/poll-pagerduty.sh uses to read PagerDuty directly — see
 # teleport/pagerduty.yaml and docs/pagerduty-oauth-setup.md.
 #
+# pagerduty-mcp-trigger is delegated too, so a Beam can leave a confirmation
+# note on the incident once its fix lands. PagerDuty's manage_incidents tool
+# covers create, update and add_note as one tool name — Teleport can't grant
+# "add_note only" — so this hands the Beam the same write role the human uses
+# to fire demo incidents, not a narrower one. The bot needs its own one-time
+# OAuth connection to the write app for this (docs/pagerduty-oauth-setup.md),
+# separate from the spawner's read connection and the human's own write
+# connection.
+#
 # bound_keypair fits because the spawner isn't tied to any particular cloud
 # or cluster: it's a plain process that creates a Beam on a trigger. The
 # server generates a one-time registration secret
@@ -70,7 +79,7 @@ spec:
     node_labels:
       '*': '*'
     delegation:
-      roles: [sre-agent, pagerduty-mcp-readonly]
+      roles: [sre-agent, pagerduty-mcp-readonly, pagerduty-mcp-trigger]
   deny: {}
 ---
 kind: bot
@@ -78,7 +87,7 @@ version: v1
 metadata:
   name: on-call-spawner
 spec:
-  roles: [beam-spawner, sre-agent, pagerduty-mcp-readonly]
+  roles: [beam-spawner, sre-agent, pagerduty-mcp-readonly, pagerduty-mcp-trigger]
   direct_unscoped_role_assignment: true
 ---
 kind: token
