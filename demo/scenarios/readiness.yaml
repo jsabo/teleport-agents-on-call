@@ -7,6 +7,7 @@ kind: Deployment
 metadata:
   name: frontend
   namespace: demo-readiness
+  labels: {demo-scenario: "true"}
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -14,7 +15,7 @@ spec:
     matchLabels: {app: frontend}
   template:
     metadata:
-      labels: {app: frontend}
+      labels: {app: frontend, demo-scenario: "true"}
     spec:
       containers:
         - name: frontend

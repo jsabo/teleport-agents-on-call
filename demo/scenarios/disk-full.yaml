@@ -7,6 +7,7 @@ kind: Deployment
 metadata:
   name: search
   namespace: demo-disk-full
+  labels: {demo-scenario: "true"}
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -14,7 +15,7 @@ spec:
     matchLabels: {app: search}
   template:
     metadata:
-      labels: {app: search}
+      labels: {app: search, demo-scenario: "true"}
     spec:
       containers:
         - name: search

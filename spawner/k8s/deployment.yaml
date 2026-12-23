@@ -1,0 +1,161 @@
+# The spawner, as a standing Kubernetes Deployment. One pod, rendered by
+# spawner/k8s/render.sh:
+#
+#   - tbot: joins Teleport using this pod's own identity, nothing stored.
+#   - poll-pagerduty: watches PagerDuty, creates a Beam per incident.
+#   - watch-approved: notices an approved request and applies the fix —
+#     HolmesGPT, inside the Beam, still decides how; this only starts it.
+#
+# All three share one directory (an emptyDir, gone with the pod) for the
+# bot's certificate and the small local dedup files the other two scripts
+# already use. No Secret exists anywhere in this namespace.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: on-call-spawner
+  namespace: on-call-spawner
+  labels:
+    app.kubernetes.io/name: on-call-spawner
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: on-call-spawner
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: on-call-spawner
+    spec:
+      serviceAccountName: on-call-spawner
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tbot
+          image: public.ecr.aws/gravitational/tbot-distroless:${TBOT_VERSION}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          args:
+            - start
+            - -c
+            - /config/tbot.yaml
+            - --log-format
+            - json
+            - --diag-addr
+            - 0.0.0.0:3011
+          env:
+            - name: KUBERNETES_TOKEN_PATH
+              value: /var/run/secrets/tokens/join-sa-token
+          ports:
+            - name: diagnostics
+              containerPort: 3011
+          # /readyz is green only once the bot holds a valid certificate.
+          readinessProbe:
+            httpGet: { path: /readyz, port: diagnostics }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /readyz, port: diagnostics }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: join-sa-token
+              mountPath: /var/run/secrets/tokens
+              readOnly: true
+            - name: shared
+              mountPath: /shared
+
+        - name: poll-pagerduty
+          image: ${IMAGE}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          # args, not command: the image's own ENTRYPOINT is tini, so the
+          # script runs as tini's child instead of as PID 1 itself.
+          args: ["/usr/local/bin/poll-pagerduty.sh"]
+          env:
+            # This user has no passwd entry, so $HOME is otherwise unset —
+            # tsh needs one writable to cache its own profile.
+            - name: HOME
+              value: /shared
+            - name: TELEPORT_PROXY
+              value: ${PROXY_ADDR}
+            - name: TELEPORT_IDENTITY_FILE
+              value: /shared/identity/identity
+            - name: PAGERDUTY_SERVICE_ID
+              value: ${PAGERDUTY_SERVICE_ID}
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            # Each incident backgrounds its own tsh beams exec SSH session,
+            # held open until that Beam's work finishes — several incidents
+            # in flight at once need headroom well past one incident's cost.
+            # 128Mi OOMKilled this container with 6 incidents at once.
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+
+        - name: watch-approved
+          image: ${IMAGE}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          args: ["/usr/local/bin/watch-approved.sh"]
+          env:
+            - name: HOME
+              value: /shared
+            - name: TELEPORT_PROXY
+              value: ${PROXY_ADDR}
+            - name: TELEPORT_IDENTITY_FILE
+              value: /shared/identity/identity
+            # sre-agent's request.max_duration (teleport/roles.yaml) is 5m —
+            # the default 30s poll would waste a tenth of that just waiting
+            # to notice an approval.
+            - name: WATCH_INTERVAL_SECONDS
+              value: "10"
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            # Applying runs a backgrounded tsh beams exec per approved
+            # request, same as poll-pagerduty's own incidents — several
+            # approvals landing close together need the same headroom.
+            # 128Mi OOMKilled this container with six approvals at once.
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      volumes:
+        - name: config
+          configMap:
+            name: on-call-spawner
+        # The pod's proof of identity for the join. Short-lived and bound
+        # to this pod; the kubelet rotates it. Its audience is the
+        # Teleport cluster.
+        - name: join-sa-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: join-sa-token
+                  expirationSeconds: 600
+                  audience: ${TELEPORT_CLUSTER}
+        # The bot's certificate and the scripts' own small dedup files.
+        # Gone with the pod — a restart just rejoins and starts clean.
+        - name: shared
+          emptyDir: {}

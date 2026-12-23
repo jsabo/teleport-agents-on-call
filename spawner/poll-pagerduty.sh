@@ -24,6 +24,14 @@ interval="${POLL_INTERVAL_SECONDS:-60}"
 handled_file="$(dirname "$TELEPORT_IDENTITY_FILE")/pagerduty-handled-incidents"
 touch "$handled_file"
 
+# Every Beam's own Teleport username is bot-beam-<uuid>, not the short name
+# this script uses to reach it — spawner/watch-approved.sh needs both, to
+# match an access request's requester back to a Beam it can exec into. One
+# line per Beam created, written here since this is the only place a
+# uuid-to-name pair exists at the same time.
+known_beams_file="$(dirname "$TELEPORT_IDENTITY_FILE")/known-beams"
+touch "$known_beams_file"
+
 list_request=$(jq -nc --arg service_id "$service_id" '
   {jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"poll-pagerduty",version:"1.0"}}},
   {jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"browse_incidents",arguments:{request:{action:"list",service_ids:[$service_id],statuses:["triggered"],limit:20}}}}
@@ -41,9 +49,27 @@ while true; do
     fi
     echo "New incident $incident_id — creating a Beam"
 
-    beam_id=$(tsh beams add --phase=on-call-agent \
+    # Captured rather than let `set -e` kill the whole loop: a transient
+    # failure here (a Beam-creation rate limit, a dropped connection) should
+    # cost one retry next poll, not take down every incident in flight.
+    #
+    # stderr goes to its own file, not merged into stdout: a warning line on
+    # an otherwise successful call would land ahead of the JSON and make
+    # `jq` fail to parse it, misreporting a real success as a failure.
+    # Not mktemp: it defaults to /tmp, read-only in the spawner's container.
+    err_tmp="$(dirname "$TELEPORT_IDENTITY_FILE")/beam-add.err"
+    beam_json=$(tsh beams add --phase=on-call-agent \
       --roles=sre-agent,pagerduty-mcp-readonly,pagerduty-mcp-trigger \
-      --no-console --no-share-connected-accounts --format=json | jq -r .id)
+      --no-console --no-share-connected-accounts --format=json 2>"$err_tmp") || true
+    beam_err=$(cat "$err_tmp")
+    rm -f "$err_tmp"
+    beam_id=$(printf '%s' "$beam_json" | jq -r '.id // empty' 2>/dev/null || true)
+    if [ -z "$beam_id" ]; then
+      echo "Failed to create a Beam for incident $incident_id, will retry next poll: ${beam_err:-$beam_json}" >&2
+      continue
+    fi
+    beam_uuid=$(printf '%s' "$beam_json" | jq -r .uuid)
+    echo "$beam_uuid $beam_id" >> "$known_beams_file"
     echo "Beam $beam_id created for incident $incident_id"
 
     # tsh beams exec rejoins its command array with plain spaces, so the
@@ -57,5 +83,6 @@ while true; do
   done
 
   tail -n 500 "$handled_file" > "$handled_file.tmp" && mv "$handled_file.tmp" "$handled_file"
+  tail -n 500 "$known_beams_file" > "$known_beams_file.tmp" && mv "$known_beams_file.tmp" "$known_beams_file"
   sleep "$interval"
 done

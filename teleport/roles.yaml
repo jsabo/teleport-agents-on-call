@@ -31,7 +31,12 @@ spec:
         - resources_list
     request:
       search_as_roles: [sre-agent-write]
-      max_duration: 30m
+      # The same clock governs two different things: how long a request sits
+      # unreviewed before it vanishes, and how long sre-agent-write lasts once
+      # approved. 5 minutes leaves room for a person to notice and click
+      # approve, and comfortably covers watch-approved.sh's own poll interval
+      # plus the time HolmesGPT needs to apply and verify the fix.
+      max_duration: 5m
       reason:
         mode: required
   deny: {}

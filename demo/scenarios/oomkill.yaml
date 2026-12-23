@@ -6,6 +6,7 @@ kind: Deployment
 metadata:
   name: checkout
   namespace: demo-oomkill
+  labels: {demo-scenario: "true"}
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -13,7 +14,7 @@ spec:
     matchLabels: {app: checkout}
   template:
     metadata:
-      labels: {app: checkout}
+      labels: {app: checkout, demo-scenario: "true"}
     spec:
       containers:
         - name: checkout

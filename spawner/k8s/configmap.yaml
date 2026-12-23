@@ -1,0 +1,27 @@
+# The spawner's tbot configuration, rendered by spawner/k8s/render.sh.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: on-call-spawner
+  namespace: on-call-spawner
+data:
+  tbot.yaml: |
+    version: v2
+    proxy_server: ${PROXY_ADDR}
+    onboarding:
+      # The pod proves who it is with its projected ServiceAccount token.
+      # Nothing is stored; a restarted pod simply re-joins.
+      join_method: kubernetes
+      token: ${TOKEN_NAME}
+    storage:
+      type: memory
+    services:
+      # Writes the bot's current certificate where poll-pagerduty.sh and
+      # watch-approved.sh both read it. allow_reissue is required because
+      # the bot has direct_unscoped_role_assignment: true
+      # (teleport/spawner.yaml) — without it, every renewal fails.
+      - type: identity
+        allow_reissue: true
+        destination:
+          type: directory
+          path: /shared/identity

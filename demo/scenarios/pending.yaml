@@ -6,6 +6,7 @@ kind: Deployment
 metadata:
   name: reports
   namespace: demo-pending
+  labels: {demo-scenario: "true"}
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -13,7 +14,7 @@ spec:
     matchLabels: {app: reports}
   template:
     metadata:
-      labels: {app: reports}
+      labels: {app: reports, demo-scenario: "true"}
     spec:
       containers:
         - name: reports

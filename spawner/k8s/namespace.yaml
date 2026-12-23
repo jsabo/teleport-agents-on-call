@@ -1,0 +1,10 @@
+# Nothing in this namespace needs a privilege: every container runs as an
+# ordinary user with in-memory or ephemeral storage, so the strictest Pod
+# Security level applies.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: on-call-spawner
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

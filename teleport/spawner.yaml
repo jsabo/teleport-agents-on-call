@@ -69,6 +69,13 @@ spec:
         verbs: [create, read]
       - resources: [phase]
         verbs: [read]
+      # Lets spawner/watch-approved.sh list every access request and find
+      # the ones a Beam it created has filed, so it can apply an approved
+      # fix without a person running anything beyond the approval itself.
+      # list+read only — the spawner can see a request's state, never
+      # change it; approving or denying stays a human action.
+      - resources: [access_request]
+        verbs: [list, read]
     beam_labels:
       '*': '*'
     # A Beam is also exposed to the SSH layer as a node, authorized by

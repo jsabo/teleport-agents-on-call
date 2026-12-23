@@ -6,6 +6,7 @@ kind: Deployment
 metadata:
   name: web
   namespace: demo-image-pull
+  labels: {demo-scenario: "true"}
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -13,7 +14,7 @@ spec:
     matchLabels: {app: web}
   template:
     metadata:
-      labels: {app: web}
+      labels: {app: web, demo-scenario: "true"}
     spec:
       containers:
         - name: web

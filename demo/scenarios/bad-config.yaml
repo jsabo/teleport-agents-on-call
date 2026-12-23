@@ -16,6 +16,7 @@ kind: Deployment
 metadata:
   name: api
   namespace: demo-bad-config
+  labels: {demo-scenario: "true"}
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -23,7 +24,7 @@ spec:
     matchLabels: {app: api}
   template:
     metadata:
-      labels: {app: api}
+      labels: {app: api, demo-scenario: "true"}
     spec:
       containers:
         - name: api
