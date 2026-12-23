@@ -1,10 +1,10 @@
 # Connect PagerDuty to Teleport
 
 PagerDuty hosts its own [Model Context Protocol](https://modelcontextprotocol.io/)
-(MCP) server. Connecting it through Teleport means every call made against PagerDuty —
-reading an incident, creating one — gets the same audit trail and role-based access
-control as every other tool call in this repo, instead of a bare API key living outside
-Teleport's view.
+(MCP) server. [Connecting it through Teleport](https://www.beams.run/docs/mcp/oauth/) means
+every call made against PagerDuty — reading an incident, creating one — gets the same
+audit trail and role-based access control as every other tool call in this repo, instead
+of a bare API key living outside Teleport's view.
 
 Two separate PagerDuty apps, not one: PagerDuty fixes a Classic OAuth app's scope at
 registration — Teleport's roles can narrow what a connection does, but never grant more
@@ -73,10 +73,9 @@ every Beam the spawner creates from here on, with no further browser or human
 involved, ever again.
 
 Teleport keeps this working on its own after that: it refreshes the access token
-automatically about every two weeks
-(`lib/auth/userexternalcredentials/userexternalcredentialsv1/mcp_oauth.go:375-428`),
-and PagerDuty's refresh token only goes stale after 210 days of no activity — the
-spawner's own polling keeps it well inside that window.
+automatically about every two weeks, and PagerDuty's refresh token only goes stale
+after 210 days of no activity — the spawner's own polling keeps it well inside that
+window.
 
 ## 4. Connect the trigger app as the spawner too
 
@@ -132,6 +131,7 @@ into the spawner's trigger.
 | `tools/list` returns `{"tools": []}`, with no error, even though `initialize` succeeded | A Teleport role gap: `mcp.tools` is a regex match against tool names, and an existing role (e.g. one written for a different MCP server) may not have a pattern matching PagerDuty's own tool names (`browse_*`/`manage_*`). Confirm the role in `teleport/pagerduty.yaml` is applied and held by the identity you're using. A `tsh login` that reuses an already-valid certificate won't pick up a newly added role — `tsh logout` first, then `tsh login` again. |
 | `manage_incidents` returns a PagerDuty `403`, even though Teleport let the call through | The trigger app's Permission Scope is `Read`, not `Read/Write` — Teleport's role only controls which tool *names* are callable, not what the underlying PagerDuty token itself permits. Scope is fixed at registration; register a new trigger app with `Read/Write` instead. |
 | The browser shows the **wrong** Client ID in PagerDuty's consent screen after you updated `teleport/pagerduty.yaml` | The Application Service agent serving this app can cache a stale copy of it. Restart that agent (for the quickstart's kind cluster: `helm upgrade --reuse-values teleport-sre-agent ...` or simply delete its pod) — `tsh mcp logout <app>` clears the stored *credential*, not the agent's cached app config. |
+| `manage_incidents` (adding the confirmation note) intermittently fails inside a Beam when several Beams are running at once | A fresh MCP session to `mcp.pagerduty.com` occasionally comes up unauthenticated under concurrent load; a later attempt usually clears it. `spawner/apply-fix.sh` already retries this step a few times for exactly this reason — no action needed unless it fails every time. |
 
 ## Reference
 
