@@ -19,7 +19,7 @@ data:
       # Writes the bot's current certificate where poll-pagerduty.sh and
       # watch-approved.sh both read it. allow_reissue is required because
       # the bot has direct_unscoped_role_assignment: true
-      # (teleport/spawner.yaml) — without it, every renewal fails.
+      # (teleport/spawner.yaml); without it, every renewal fails.
       - type: identity
         allow_reissue: true
         destination:

@@ -11,7 +11,7 @@
 # app resources, each with its own client ID.
 #
 # mcp-cluster: demo reuses the Application Service already running inside
-# the quickstart's kind cluster (installed in step 3 of the README) — the
+# the quickstart's kind cluster (installed in step 3 of the README), the
 # same label its appResources matcher uses for the Kubernetes sre-mcp app.
 # No second agent is needed: that Application Service already has outbound
 # internet access, which is all proxying to mcp.pagerduty.com requires.
@@ -53,7 +53,7 @@ spec:
 ---
 # Held by the spawner bot and every Beam it creates: read-only PagerDuty
 # tools (browse_*), nothing else. The spawner's own poll loop and a Beam's
-# investigation both use this — the separate pagerduty-mcp-trigger role
+# investigation both use this; the separate pagerduty-mcp-trigger role
 # below is what grants write access, only once a fix needs confirming.
 kind: role
 version: v8
@@ -71,7 +71,7 @@ spec:
 # Held by whoever creates incidents (spawner/trigger-incident.sh, as the
 # human) and by the spawner and every Beam it creates, so a Beam can leave a
 # confirmation note once its fix lands. manage_incidents covers create,
-# update, add_note, add_responders and start_workflow as one tool — there's
+# update, add_note, add_responders and start_workflow as one tool; there's
 # no finer-grained split, so this is also the only way to reach add_note: a
 # Beam holding it could technically call the other actions too. Accepted as
 # the cost of PagerDuty's own tool design, not hidden behind a wrapper.

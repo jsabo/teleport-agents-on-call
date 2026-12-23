@@ -6,7 +6,7 @@
 # `--phase=on-call-agent` makes CreateBeam resolve and read that Phase to get
 # its published image (any phase but the account's default needs this). Phase
 # (like Beam) is a labeled resource, checked against beam_labels in addition
-# to the rules verb list — rules alone still denied with "access to resource
+# to the rules verb list: rules alone still denied with "access to resource
 # denied. User does not have permissions." Granting read on every phase's
 # metadata (not just the one named here) is the narrowest fit beam_labels
 # allows; it still can't create, update or delete a phase.
@@ -16,35 +16,35 @@
 # ("Creating a beam or phase from a bot requires that
 # `spec.direct_unscoped_role_assignment` is enabled on the bot resource").
 # Without it, the bot's underlying Teleport user gets only a generated role
-# that impersonates the bot's roles rather than holding them directly — and
+# that impersonates the bot's roles rather than holding them directly, and
 # the delegation path below needs a directly-held role to delegate from.
 #
 # Why the bot needs sre-agent too: CreateBeam can only delegate roles the
 # caller itself already holds, starting from the caller's own standing roles
-# and only ever narrowing that set — and also only roles named in some held
+# and only ever narrowing that set, and also only roles named in some held
 # role's own `allow.delegation.roles`; holding sre-agent is necessary but not
 # sufficient, so beam-spawner lists it explicitly below rather than granting
 # delegation.roles: ['*'] the way the built-in beam-user role does for
-# humans. There's no way to hand out a role you don't have — that
+# humans. There's no way to hand out a role you don't have; that
 # containment applies to any caller, human or bot: a Beam can only be handed
 # roles the caller already holds. Holding sre-agent means the spawner
 # *could* call `tsh mcp connect` or file its own Access Request directly,
-# same as any other sre-agent holder — but the spawner process only ever
+# same as any other sre-agent holder, but the spawner process only ever
 # calls `tsh beams add` and `tsh beams exec` (the second to start the
-# investigation in the Beam it just created — `tsh beams exec` needs read on
+# investigation in the Beam it just created; `tsh beams exec` needs read on
 # kind beam, not just create, plus the SSH login `beams` that every Beam
 # accepts: without it, the SSH-level check fails with "access denied to
 # beams connecting to <id>", separately from the beam/create RBAC above); it
 # has the grant to delegate, not a reason to use sre-agent itself.
 # pagerduty-mcp-readonly follows the identical rule: the bot holds it so it
 # can delegate it to each Beam, and because it's the same role the bot's own
-# spawner/poll-pagerduty.sh uses to read PagerDuty directly — see
+# spawner/poll-pagerduty.sh uses to read PagerDuty directly; see
 # teleport/pagerduty.yaml and docs/pagerduty-oauth-setup.md.
 #
 # pagerduty-mcp-trigger is delegated too, so a Beam can leave a confirmation
 # note on the incident once its fix lands. PagerDuty's manage_incidents tool
-# covers create, update and add_note as one tool name — Teleport can't grant
-# "add_note only" — so this hands the Beam the same write role the human uses
+# covers create, update and add_note as one tool name. Teleport can't grant
+# "add_note only," so this hands the Beam the same write role the human uses
 # to fire demo incidents, not a narrower one. The bot needs its own one-time
 # OAuth connection to the write app for this (docs/pagerduty-oauth-setup.md),
 # separate from the spawner's read connection and the human's own write
@@ -72,14 +72,14 @@ spec:
       # Lets spawner/watch-approved.sh list every access request and find
       # the ones a Beam it created has filed, so it can apply an approved
       # fix without a person running anything beyond the approval itself.
-      # list+read only — the spawner can see a request's state, never
+      # list+read only: the spawner can see a request's state, never
       # change it; approving or denying stays a human action.
       - resources: [access_request]
         verbs: [list, read]
     beam_labels:
       '*': '*'
     # A Beam is also exposed to the SSH layer as a node, authorized by
-    # node_labels — separate from beam_labels, which only gates the `beam`
+    # node_labels, separate from beam_labels, which only gates the `beam`
     # API resource (the create/read rules above). Without this, `tsh beams
     # exec` still fails: "access denied to beams connecting to <id>", even
     # once beam_labels and the beams login are both granted.

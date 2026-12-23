@@ -1,17 +1,17 @@
-# Respond to an alert with a fresh, disposable Teleport Beam — not a standing agent
+# Respond to an alert with a fresh, disposable Teleport Beam, not a standing agent
 
-A minimal bot — permitted to create a
+A minimal bot, permitted to create a
 [Teleport Beam](https://www.beams.run/docs/) (a short-lived sandbox VM with its own
-identity) and to hand it read access, nothing more — turns one alert into one
+identity) and to hand it read access, nothing more, turns one alert into one
 investigation. [HolmesGPT](https://github.com/HolmesGPT/holmesgpt),
 an open source SRE agent, runs inside that Beam, reads the cluster, and files a
 [Teleport Access Request](https://www.beams.run/docs/identity/access-requests/) naming the
 exact fix. A person approves it, the Beam makes that one change, and the Beam expires
-on its own. The next alert gets its own new Beam, with its own identity — never a Beam
+on its own. The next alert gets its own new Beam, with its own identity: never a Beam
 spawned from the last one, and the spawner itself is never a Beam either.
 
 > Why not just let a Beam create its own successor? A chain of them is capped at 8 links,
-> and a Beam's own lifetime is [about 11 hours](https://www.beams.run/docs/runtime/limits/) —
+> and a Beam's own lifetime is [about 11 hours](https://www.beams.run/docs/runtime/limits/);
 > self-renewal would top out around three days, not something you can leave running. A
 > spawner that is never itself a Beam has no such ceiling: every Beam it creates starts
 > its own fresh, independent identity.
@@ -30,13 +30,13 @@ bot checks on a schedule, and a person only approves the fix.
    using too much memory, a volume that fills up, a typo in a ConfigMap name.
 2. You fire a stand-in alert (`fire-alert.sh`, until a real trigger such as PagerDuty or
    AWS Security Hub replaces it). The spawner creates a Beam and starts the investigation
-   in it — nobody runs `tsh beams add` by hand.
+   in it; nobody runs `tsh beams add` by hand.
 3. The Beam reads the cluster through Teleport, works out the root cause, and files a
    Teleport Access Request naming the exact change.
 4. You approve it in the Teleport Web UI.
 5. The Beam makes that one change, and the workload is healthy again.
 6. The Beam expires on its own. The audit log shows every tool call, the request, and who
-   approved it — each tied to that one Beam's own identity, not to the spawner.
+   approved it, each tied to that one Beam's own identity, not to the spawner.
 
 ```mermaid
 flowchart LR
@@ -95,7 +95,7 @@ tctl create -f demo/roles.yaml
 | Role | Give it to |
 |---|---|
 | `beam-spawner` | only the bot `on-call-spawner` (step 2 does this) |
-| `sre-agent` | the bot `on-call-spawner`, so it can delegate it to each Beam it creates (step 2) — not given to any human here |
+| `sre-agent` | the bot `on-call-spawner`, so it can delegate it to each Beam it creates (step 2), not given to any human here |
 | `sre-agent-write` | nobody: only an approved request grants it |
 | `sre-agent-approver` | the people who approve changes |
 | `sre-demo-operator` | the people who run the demo: break and watch the demo workloads through Teleport |
@@ -159,7 +159,7 @@ tbot start -c ~/.tbot/on-call-spawner/tbot.yaml --registration-secret="$secret"
 ```
 
 Once it's joined, `tctl get token/on-call-spawner --format=json` shows an empty
-`registration_secret` in another terminal — it's been consumed, and the keypair in
+`registration_secret` in another terminal: it's been consumed, and the keypair in
 `~/.tbot/on-call-spawner/storage` is now the spawner's durable identity across restarts.
 
 ### 5. Build the Beam image
@@ -210,7 +210,7 @@ Keep three windows open:
    same manifests, reverting whatever the agent changed back to broken.
 
    To watch through Teleport instead, as `sre-demo-operator`, go one namespace at a
-   time — that role's access is scoped per namespace, not cluster-wide:
+   time: that role's access is scoped per namespace, not cluster-wide:
 
    ```bash
    tsh kube login demo
@@ -218,7 +218,7 @@ Keep three windows open:
    ```
 
 2. **Fire the alert.** In a second terminal, with the spawner's `tbot` still running,
-   set `PROXY` again (it's a new shell) and export it as `TELEPORT_PROXY` — `tsh`
+   set `PROXY` again (it's a new shell) and export it as `TELEPORT_PROXY`. `tsh`
    needs it to pick a cluster when using an identity file; without it, `tsh` fails
    with "tsh --identity also requires --proxy":
 
@@ -227,7 +227,7 @@ Keep three windows open:
    ./spawner/fire-alert.sh demo-disk-full
    ```
 
-   This prints the new Beam's ID and streams the investigation to this same terminal —
+   This prints the new Beam's ID and streams the investigation to this same terminal:
    `fire-alert.sh` runs it in the foreground, so there's nothing separate to attach to.
 
    HolmesGPT reads the cluster, works out the root cause, files one access request listing
@@ -255,10 +255,10 @@ Keep three windows open:
    ```
 
    The request expires after the time set in `sre-agent`'s `request.max_duration`
-   (`teleport/roles.yaml`), 5 minutes by default — approved or not.
+   (`teleport/roles.yaml`), 5 minutes by default, approved or not.
 
 4. **Apply.** Teleport gates SSH access to a Beam by delegation-chain ownership, not by
-   role grants — only the spawner that created the Beam can open a session into it, so
+   role grants; only the spawner that created the Beam can open a session into it, so
    the apply step runs through the spawner too, not a human `tsh beams ssh`:
 
    ```bash
@@ -272,10 +272,10 @@ Keep three windows open:
 
 | What | Where |
 |---|---|
-| Every tool call, its arguments, and whether it was allowed | Web UI: Audit Log, MCP events — tied to that Beam's own `bot-beam-<id>`, never the spawner |
+| Every tool call, its arguments, and whether it was allowed | Web UI: Audit Log, MCP events, tied to that Beam's own `bot-beam-<id>`, never the spawner |
 | Each request, its reason, and who reviewed it | Web UI: Access Requests, and the Audit Log |
 | A summary of the session, with anything risky flagged | Web UI: Audit, Session Recordings ([Agentic Session Summaries](https://www.beams.run/docs/security/agentic-session-summaries/)) |
-| Which Beam responded to which alert | `fire-alert.sh`'s own output, by timestamp against the Audit Log's `CreateBeam` event — Teleport doesn't yet let a caller attach a label at creation time, so this is a manual correlation, not a built-in field |
+| Which Beam responded to which alert | `fire-alert.sh`'s own output, by timestamp against the Audit Log's `CreateBeam` event. Teleport doesn't yet let a caller attach a label at creation time, so this is a manual correlation, not a built-in field |
 | Each Kubernetes API call the Beam makes | the cluster's API audit log, if enabled, as `teleport-oidc:bot-beam-<id>` |
 
 ## Go further
@@ -310,11 +310,11 @@ Or fire all six at once, to watch every scenario get fixed in one run:
 PAGERDUTY_SERVICE_ID=<your service ID> ./spawner/trigger-all.sh
 ```
 
-Within one poll interval, a Beam appears for each incident — same as before, but this
+Within one poll interval, a Beam appears for each incident, same as before, but this
 time it starts from the incident alone: it reads the incident through PagerDuty's own
 tools to learn which namespace and cluster it concerns, then investigates and files the
 request exactly as it already does today. Approve and apply the same way, or let
-`watch-approved.sh` apply it for you — see [Run it unattended](#run-it-unattended) below.
+`watch-approved.sh` apply it for you; see [Run it unattended](#run-it-unattended) below.
 
 Once the fix lands, the Beam leaves a confirmation note on the same incident, retrying
 a few times since a fresh PagerDuty connection can occasionally come up unauthenticated
@@ -323,7 +323,7 @@ the approved request's own resource scoping hides every app but the one cluster 
 named, so the Beam drops the request once the fix is verified and reconnects, this
 time with PagerDuty visible. One caveat: PagerDuty's `manage_incidents` tool bundles
 create, update and add_note into one name, so the Beam holding it could technically
-call the other two as well — accepted as the cost of PagerDuty's own tool design.
+call the other two as well, accepted as the cost of PagerDuty's own tool design.
 
 ### Run it unattended
 
@@ -334,7 +334,7 @@ with no stored secret anywhere:
 
 - **The spawner's identity comes from the pod itself**, not a secret you create and
   hand it. A `tbot` sidecar joins Teleport using the pod's own, kubelet-rotated
-  `ServiceAccount` token (`join_method: kubernetes`) — the Auth Service verifies it
+  `ServiceAccount` token (`join_method: kubernetes`); the Auth Service verifies it
   against the cluster's own signing keys, pinned once into the join token. Restarting
   the pod just rejoins; there's nothing to renew or lose.
 - **`watch-approved.sh` is the second standing process**, alongside `poll-pagerduty.sh`:
@@ -385,7 +385,7 @@ recreate the token, or the pod's next join attempt fails.
   [access request plugin](https://goteleport.com/docs/identity-governance/access-request-plugins/).
 - **Stop one response mid-investigation:** `tctl lock --user=bot-beam-<id>` blocks that one
   Beam's identity everywhere, without touching the spawner or any other Beam.
-- **Stop the spawner itself:** `tctl lock --user=bot-on-call-spawner` — no new Beams get
+- **Stop the spawner itself:** `tctl lock --user=bot-on-call-spawner`: no new Beams get
   created; Beams already running are unaffected. Works the same whether the spawner is a
   terminal `tbot` or the Kubernetes Deployment.
 - **Model and cost:** `agent/model_list.yaml` sets the model, `claude-sonnet-5` through the
@@ -395,15 +395,15 @@ recreate the token, or the pod's next join attempt fails.
 
 1. **The spawner holds only what it needs to create a Beam and hand it its roles.**
    Teleport can only ever [delegate](https://www.beams.run/docs/identity/delegation/) roles
-   the caller already holds — there's no way to hand a Beam a role you don't have
+   the caller already holds; there's no way to hand a Beam a role you don't have
    yourself. So the spawner's bot holds `beam-spawner` (create and read on kind `beam`,
    plus list and read on `access_request`, so it can notice an approval) and the three
    roles it delegates to each Beam: `sre-agent`, `pagerduty-mcp-readonly`,
    `pagerduty-mcp-trigger`. Holding those means the spawner *could* read clusters or
-   PagerDuty directly, or file its own Access Request, the same as any other holder —
+   PagerDuty directly, or file its own Access Request, the same as any other holder,
    but the spawner process itself only ever calls `tsh beams add`,
-   `tsh mcp connect pagerduty` (read-only, to poll for incidents), and — once a Beam's
-   request is approved — the same `apply-fix.sh` a person would otherwise run by hand.
+   `tsh mcp connect pagerduty` (read-only, to poll for incidents), and, once a Beam's
+   request is approved, the same `apply-fix.sh` a person would otherwise run by hand.
    It could do more than it does; it just never does.
 2. **Every alert gets its own Beam, with its own identity.** `fire-alert.sh` calls
    `tsh beams add --roles=sre-agent`, which creates a new Beam holding only the read-only
@@ -420,7 +420,7 @@ recreate the token, or the pod's next join attempt fails.
    `request.max_duration` in `teleport/roles.yaml`).
 5. **Every call runs as the Beam, not the spawner.** Teleport adds a token for the caller
    to each request, valid for at most 10 minutes. The Kubernetes API sees
-   `teleport-oidc:bot-beam-<id>` in the groups `teleport-oidc:<role>` — never the spawner's
+   `teleport-oidc:bot-beam-<id>` in the groups `teleport-oidc:<role>`, never the spawner's
    own identity.
 
 | Who | Can read | Can change |
@@ -433,20 +433,20 @@ recreate the token, or the pod's next join attempt fails.
 
 | Symptom | Cause and fix |
 |---|---|
-| `fire-alert.sh` fails with `tsh --identity also requires --proxy` | `TELEPORT_PROXY` isn't set in this terminal — see step 2 of [Run the demo](#run-the-demo). |
+| `fire-alert.sh` fails with `tsh --identity also requires --proxy` | `TELEPORT_PROXY` isn't set in this terminal; see step 2 of [Run the demo](#run-the-demo). |
 | `fire-alert.sh` fails with a permission error | the spawner's `tbot` isn't running, or its identity file at `~/.tbot/on-call-spawner/identity` is stale. Check the `tbot` process and its log. |
-| A `tsh` command inside a Beam exits with a Go out-of-memory crash | `tsh beams exec` skips the login-shell step that raises HolmesGPT's memory cap — see the inline export in `fire-alert.sh` and `spawner/apply-fix.sh` before changing either. |
-| Your own `tsh beams ssh`/`exec` into a Beam fails with `ssh: unable to authenticate` | Teleport gates Beam SSH access by delegation-chain ownership, not by role grants — only the spawner that created the Beam can connect, even with `beam_labels`/`node_labels: {'*': '*'}` on your own role. Run the command as the spawner instead (`TELEPORT_IDENTITY_FILE=~/.tbot/on-call-spawner/identity tsh beams exec ...`), the same way `spawner/apply-fix.sh` does. |
+| A `tsh` command inside a Beam exits with a Go out-of-memory crash | `tsh beams exec` skips the login-shell step that raises HolmesGPT's memory cap. See the inline export in `fire-alert.sh` and `spawner/apply-fix.sh` before changing either. |
+| Your own `tsh beams ssh`/`exec` into a Beam fails with `ssh: unable to authenticate` | Teleport gates Beam SSH access by delegation-chain ownership, not by role grants; only the spawner that created the Beam can connect, even with `beam_labels`/`node_labels: {'*': '*'}` on your own role. Run the command as the spawner instead (`TELEPORT_IDENTITY_FILE=~/.tbot/on-call-spawner/identity tsh beams exec ...`), the same way `spawner/apply-fix.sh` does. |
 | `tctl get token/on-call-spawner` still shows a `registration_secret` after step 4 | `tbot` hasn't joined yet. Check it's pointed at the right proxy and the token name matches. |
-| `invalid access request "<id>"` from `tsh login --request-id` | the request expired — 5 minutes after it was created, by default. Fire the alert again. |
+| `invalid access request "<id>"` from `tsh login --request-id` | the request expired, 5 minutes after it was created by default. Fire the alert again. |
 | HolmesGPT says the write tools are missing | the request isn't approved yet, or the apply step was skipped. Check with the reviewer. |
 | A tool call fails with 401 | the API server doesn't accept the token: check the API server trust, and that the Application Service is v19. |
 | A tool call fails with 403 naming `teleport-oidc:bot-beam-<id>` | Kubernetes RBAC refused it: a namespace not in `remediateNamespaces`, or a Secret. |
-| Your own `kubectl` returns Forbidden | `sre-demo-operator` reaches only the `demo-*` namespaces, one at a time — a label selector doesn't change that, since Kubernetes RBAC scopes on the resource, not the selector. Use `kubectl config use-context kind-demo` for a cross-namespace view instead. |
-| `tctl` rejects a field, or a command returns nothing it should | a client/server version mismatch — set `TELEPORT_TOOLS_VERSION=<version>` (from `tsh status`) and retry. |
-| `tsh beams add` fails with `cannot relogin in non-interactive session` / `limit exceeded; please try again later` | the real cause is the second line — a capacity limit on Beam creation, not an authentication problem. `poll-pagerduty.sh` already retries on its own next poll. If it persists, capacity may be exhausted in the phase's current region: rebuild it elsewhere with `tsh phase rm on-call-agent`, `tsh phase rm on-call-agent-tools`, then `tsh phase apply --region=<region> -f beams/on-call-agent.yaml`. |
-| `tsh beams ls --all` shows nothing even though Beams clearly exist | Beam visibility is gated by a delegation-chain expression on the Beam's own labels (its owner, a delegator, or a matching phase-owner trait) — not a flat role grant, so even `cluster-admin` can't see a bot's Beams this way. Add the preset role `beam-admin` to your own user (and sign out and in again) to see and manage every Beam regardless of who created it. |
-| A session gets flagged by the `teleport-agent-secrets-exposed` classifier for "passing an AWS secret access key" | Classifiers are LLM judges, not regexes — a long hex or UUID string (another request's ID, a beam ID) quoted in the agent's own free-text reasoning can be misread as key material. The skill already avoids repeating other IDs in the request reason; if you see this, it's very likely a false positive. |
+| Your own `kubectl` returns Forbidden | `sre-demo-operator` reaches only the `demo-*` namespaces, one at a time; a label selector doesn't change that, since Kubernetes RBAC scopes on the resource, not the selector. Use `kubectl config use-context kind-demo` for a cross-namespace view instead. |
+| `tctl` rejects a field, or a command returns nothing it should | a client/server version mismatch. Set `TELEPORT_TOOLS_VERSION=<version>` (from `tsh status`) and retry. |
+| `tsh beams add` fails with `cannot relogin in non-interactive session` / `limit exceeded; please try again later` | the real cause is the second line: a capacity limit on Beam creation, not an authentication problem. `poll-pagerduty.sh` already retries on its own next poll. If it persists, capacity may be exhausted in the phase's current region: rebuild it elsewhere with `tsh phase rm on-call-agent`, `tsh phase rm on-call-agent-tools`, then `tsh phase apply --region=<region> -f beams/on-call-agent.yaml`. |
+| `tsh beams ls --all` shows nothing even though Beams clearly exist | Beam visibility is gated by a delegation-chain expression on the Beam's own labels (its owner, a delegator, or a matching phase-owner trait), not a flat role grant, so even `cluster-admin` can't see a bot's Beams this way. Add the preset role `beam-admin` to your own user (and sign out and in again) to see and manage every Beam regardless of who created it. |
+| A session gets flagged by the `teleport-agent-secrets-exposed` classifier for "passing an AWS secret access key" | Classifiers are LLM judges, not regexes: a long hex or UUID string (another request's ID, a beam ID) quoted in the agent's own free-text reasoning can be misread as key material. The skill already avoids repeating other IDs in the request reason; if you see this, it's very likely a false positive. |
 
 ## Uninstall
 
@@ -475,7 +475,7 @@ tctl rm role/pagerduty-mcp-trigger
 rm -rf ~/.tbot/on-call-spawner
 ```
 
-A role still on your own certificate can't be deleted cleanly — sign out and in again first
+A role still on your own certificate can't be deleted cleanly; sign out and in again first
 if `tctl rm role/...` fails on your own roles.
 
 ## Limits
@@ -491,10 +491,10 @@ if `tctl rm role/...` fails on your own roles.
   same namespace.
 - Beam creation is rate-limited. The limit isn't published and isn't configurable from
   this repo; firing many incidents in a short burst, especially while testing, can hit
-  it — see [Troubleshooting](#troubleshooting).
+  it; see [Troubleshooting](#troubleshooting).
 - A Beam is [never reused](https://www.beams.run/docs/runtime/limits/). Every one expires
   and is torn down automatically about 11 hours after it's created, whether or not
-  anything deletes it early — the spawner deletes each Beam as soon as it's done
+  anything deletes it early. The spawner deletes each Beam as soon as it's done
   applying a fix, purely so `tsh beams ls --all` only shows Beams still doing
   something.
 
@@ -518,13 +518,13 @@ Helm 4.3.1, kind v0.33.0 (Kubernetes v1.37.0), and Docker on `linux/arm64` and
 | `spawner/trigger-incident.sh` | Fires a real PagerDuty incident, for `poll-pagerduty.sh` to pick up |
 | `spawner/trigger-all.sh` | Fires a real PagerDuty incident for every `demo/scenarios/` workload at once |
 | `spawner/reset-scenarios.sh` | Breaks all six demo workloads again, to start over |
-| `spawner/apply-fix.sh` | Applies an approved access request inside the Beam that filed it, via the spawner, and deletes the Beam once it's done — only the Beam's own creator can open an SSH session into it |
-| `spawner/watch-approved.sh` | Notices an approved request a Beam it created has filed, and runs `apply-fix.sh` itself — the piece that removes the last by-hand step in [Run it unattended](#run-it-unattended) |
+| `spawner/apply-fix.sh` | Applies an approved access request inside the Beam that filed it, via the spawner, and deletes the Beam once it's done. Only the Beam's own creator can open an SSH session into it |
+| `spawner/watch-approved.sh` | Notices an approved request a Beam it created has filed, and runs `apply-fix.sh` itself: the piece that removes the last by-hand step in [Run it unattended](#run-it-unattended) |
 | `image/Dockerfile` | The spawner's container image for [Run it unattended](#run-it-unattended): Teleport's `tsh`, copied from the official image, plus the scripts above |
 | `.github/workflows/image.yaml` | Builds and pushes that image to `ghcr.io` on every push to `main` |
 | `spawner/k8s/make-token.sh` | Prints a `kubernetes`-join token pinned to the signing keys of the cluster it will run in |
 | `spawner/k8s/namespace.yaml`, `serviceaccount.yaml`, `configmap.yaml`, `deployment.yaml` | The spawner as a standing Kubernetes Deployment, with no stored secret |
-| `spawner/k8s/render.sh` | Fills in the manifests above from environment variables and applies them — the one-command install |
+| `spawner/k8s/render.sh` | Fills in the manifests above from environment variables and applies them: the one-command install |
 | `beams/on-call-agent.yaml` | The Beams phase: HolmesGPT and `agent/` |
 | `agent/clusters.yaml` | The clusters the agent can reach: one MCP server each |
 | `agent/config.yaml` | HolmesGPT: the model, the skill, the shell allow-list, toolsets off |

@@ -33,7 +33,7 @@ nothing else.
 4. **File one request** with that resource ID:
 
    ```
-   tsh request create --nowait --max-duration 30m --roles sre-agent-write \
+   tsh request create --nowait --max-duration 5m --roles sre-agent-write \
      --resource <resource ID> \
      --reason "<root cause>. Will call: <tool> <kind> <namespace>/<name>: set <field> from <old> to <new>"
    ```
@@ -42,8 +42,8 @@ nothing else.
    reviewer approves the reason, so name the field, the old value and the new
    value. If you were given a PagerDuty incident ID, name it in the reason
    too, so it carries forward to the apply step below. Describe any prior
-   attempt in plain English ("a note says this was already fixed once") —
-   never repeat another request's ID, a beam ID, or any other opaque
+   attempt in plain English ("a note says this was already fixed once").
+   Never repeat another request's ID, a beam ID, or any other opaque
    identifier in the reason text.
 5. **Stop.** Do not wait, retry, file a second request, or ask for any other
    role. End your answer with the request ID, its `Access Expires` time from
@@ -70,7 +70,7 @@ You are given the approved request as an attached file.
    is not. To wait, just read again; the shell cannot run `sleep`.
 
 If the reason names a PagerDuty incident ID, whoever ran you leaves a
-confirmation note on it as a separate step once this one finishes — not
+confirmation note on it as a separate step once this one finishes, not
 something to do yourself here.
 
 ## Rules

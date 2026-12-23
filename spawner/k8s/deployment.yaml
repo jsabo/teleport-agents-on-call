@@ -3,7 +3,7 @@
 #
 #   - tbot: joins Teleport using this pod's own identity, nothing stored.
 #   - poll-pagerduty: watches PagerDuty, creates a Beam per incident.
-#   - watch-approved: notices an approved request and applies the fix —
+#   - watch-approved: notices an approved request and applies the fix.
 #     HolmesGPT, inside the Beam, still decides how; this only starts it.
 #
 # All three share one directory (an emptyDir, gone with the pod) for the
@@ -90,7 +90,7 @@ spec:
           # script runs as tini's child instead of as PID 1 itself.
           args: ["/usr/local/bin/poll-pagerduty.sh"]
           env:
-            # This user has no passwd entry, so $HOME is otherwise unset —
+            # This user has no passwd entry, so $HOME is otherwise unset;
             # tsh needs one writable to cache its own profile.
             - name: HOME
               value: /shared
@@ -103,7 +103,7 @@ spec:
           resources:
             requests: { cpu: 10m, memory: 32Mi }
             # Each incident backgrounds its own tsh beams exec SSH session,
-            # held open until that Beam's work finishes — several incidents
+            # held open until that Beam's work finishes; several incidents
             # in flight at once need headroom well past one incident's cost.
             # 128Mi OOMKilled this container with 6 incidents at once.
             limits: { memory: 512Mi }
@@ -126,7 +126,7 @@ spec:
               value: ${PROXY_ADDR}
             - name: TELEPORT_IDENTITY_FILE
               value: /shared/identity/identity
-            # sre-agent's request.max_duration (teleport/roles.yaml) is 5m —
+            # sre-agent's request.max_duration (teleport/roles.yaml) is 5m,
             # the default 30s poll would waste a tenth of that just waiting
             # to notice an approval.
             - name: WATCH_INTERVAL_SECONDS
@@ -134,7 +134,7 @@ spec:
           resources:
             requests: { cpu: 10m, memory: 32Mi }
             # Applying runs a backgrounded tsh beams exec per approved
-            # request, same as poll-pagerduty's own incidents — several
+            # request, same as poll-pagerduty's own incidents; several
             # approvals landing close together need the same headroom.
             # 128Mi OOMKilled this container with six approvals at once.
             limits: { memory: 512Mi }
@@ -156,6 +156,6 @@ spec:
                   expirationSeconds: 600
                   audience: ${TELEPORT_CLUSTER}
         # The bot's certificate and the scripts' own small dedup files.
-        # Gone with the pod — a restart just rejoins and starts clean.
+        # Gone with the pod: a restart just rejoins and starts clean.
         - name: shared
           emptyDir: {}

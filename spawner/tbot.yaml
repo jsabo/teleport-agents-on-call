@@ -7,7 +7,7 @@
 #   tbot start -c tbot.yaml                                     # every run after
 #
 # `tbot start -c <file>` (no subcommand) runs the "legacy", config-file-driven
-# start command, which has no `--registration-secret` flag — that flag exists
+# start command, which has no `--registration-secret` flag; that flag exists
 # only on the newer per-output subcommands (`tbot start identity ...`). The
 # env var above is read by both.
 #
@@ -26,7 +26,7 @@ storage:
 services:
   # Writes the bot's current certificate to TBOT_HOME_DIR/identity.
   # allow_reissue is required because the bot has
-  # direct_unscoped_role_assignment: true (teleport/spawner.yaml) — without
+  # direct_unscoped_role_assignment: true (teleport/spawner.yaml); without
   # it, every renewal fails: "requires reissuable credentials. Add
   # allow_reissue: true to this service's configuration."
   - type: identity

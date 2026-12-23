@@ -19,7 +19,7 @@ mcp_servers:
         TELEPORT_PROXY: "{{ env.TELEPORT_PROXY }}"
         TELEPORT_CLUSTER: "{{ env.TELEPORT_CLUSTER }}"
         TELEPORT_TOOLS_VERSION: "off"
-  # Read-only, same as every Kubernetes entry above — the role delegated to
+  # Read-only, same as every Kubernetes entry above: the role delegated to
   # the Beam (pagerduty-mcp-readonly, teleport/pagerduty.yaml) only exposes
   # browse_*, regardless of what this connection could otherwise do.
   pagerduty:
@@ -28,7 +28,7 @@ mcp_servers:
       <<: *tsh
       args: [mcp, connect, pagerduty]
   # Write access, only to leave a confirmation note once a fix lands
-  # (spawner/apply-fix.sh's second holmes call) — the delegated role
+  # (spawner/apply-fix.sh's second holmes call); the delegated role
   # (pagerduty-mcp-trigger) can technically call more than add_note; see
   # that role's own comment in teleport/pagerduty.yaml for why.
   pagerduty-trigger:
