@@ -41,7 +41,10 @@ nothing else.
    Put every call you will make in the reason, one after another. The
    reviewer approves the reason, so name the field, the old value and the new
    value. If you were given a PagerDuty incident ID, name it in the reason
-   too, so it carries forward to the apply step below.
+   too, so it carries forward to the apply step below. Describe any prior
+   attempt in plain English ("a note says this was already fixed once") —
+   never repeat another request's ID, a beam ID, or any other opaque
+   identifier in the reason text.
 5. **Stop.** Do not wait, retry, file a second request, or ask for any other
    role. End your answer with the request ID, its `Access Expires` time from
    the output, the reason, and these two lines with the ID filled in, for
