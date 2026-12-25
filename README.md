@@ -61,7 +61,7 @@ flowchart LR
 
 ## Quickstart: a demo cluster on your machine
 
-The quickstart creates a local Kubernetes cluster named `demo` with
+The quickstart creates a local Kubernetes cluster named `kind` with
 [kind](https://kind.sigs.k8s.io/), connects it to Teleport, and runs the spawner on your
 machine. To use a cluster you already have, see [Use your own cluster](#use-your-own-cluster).
 
@@ -79,7 +79,7 @@ You need:
 git clone https://github.com/jsabo/teleport-agents-on-call.git
 cd teleport-agents-on-call
 PROXY=<your tenant>      # for example example.beams.run
-CLUSTER=demo
+CLUSTER=kind
 ```
 
 Run every command below from this directory, in this shell.
@@ -120,8 +120,8 @@ tsh logout --proxy=$PROXY && tsh login --proxy=$PROXY
 
 ```bash
 sed "s/TELEPORT_PROXY/$PROXY/" demo/kind.yaml | kind create cluster --config=-
-kubectl --context kind-demo apply -f demo/namespaces.yaml
-helm upgrade --install sre-mcp cluster/sre-mcp --kube-context kind-demo \
+kubectl --context kind-kind apply -f demo/namespaces.yaml
+helm upgrade --install sre-mcp cluster/sre-mcp --kube-context kind-kind \
   --namespace sre-mcp --create-namespace \
   --set cluster=$CLUSTER --set teleportProxy=$PROXY \
   -f demo/values.yaml
@@ -134,7 +134,7 @@ and opens a tunnel out to Teleport:
 helm repo add teleport https://charts.releases.teleport.dev && helm repo update
 token=$(tctl tokens add --type=kube,app --ttl=15m --format=text)
 helm install teleport-sre-agent teleport/teleport-kube-agent --version 19.0.1 \
-  --kube-context kind-demo --namespace teleport-sre-agent --create-namespace \
+  --kube-context kind-kind --namespace teleport-sre-agent --create-namespace \
   --set 'roles=kube\,app' --set proxyAddr=$PROXY:443 --set authToken="$token" \
   --set kubeClusterName=$CLUSTER --set labels.sre-demo=enabled \
   --set "appResources[0].labels.mcp-cluster=$CLUSTER"
@@ -196,12 +196,12 @@ Keep three windows open:
 | A shell watching the spawner | `fire-alert.sh` output, and the Beam it creates |
 | The Teleport Web UI | the request to approve, then the Audit Log |
 
-1. **Break the workloads.** With `kind`'s own admin context for the `demo` cluster,
+1. **Break the workloads.** With `kind`'s own admin context for the `kind` cluster,
    break all six and watch them all at once: every one carries the label
    `demo-scenario=true`.
 
    ```bash
-   kubectl config use-context kind-demo
+   kubectl config use-context kind-kind
    kubectl apply -f demo/scenarios/
    kubectl get pods -A -l demo-scenario=true -w
    ```
@@ -367,7 +367,7 @@ access and the ability to configure the cluster's API server.
    or GKE.
 3. **Choose the namespaces the agent may fix.** Create your namespaces and replace
    `-f demo/values.yaml` with `--set 'remediateNamespaces={payments,checkout}'`.
-4. **Serve only the app.** Use your cluster's context instead of `kind-demo`, create the
+4. **Serve only the app.** Use your cluster's context instead of `kind-kind`, create the
    token with `--type=app`, and install the agent with `--set roles=app`, without
    `kubeClusterName` and `labels`.
 
@@ -411,9 +411,9 @@ recreate the token, or the pod's next join attempt fails.
    independent: locking, auditing, or revoking one has no effect on any other.
 3. **One path to each cluster.** The Helm chart `cluster/sre-mcp` runs
    kubernetes-mcp-server in the cluster, and Teleport serves it as an
-   [MCP app](https://www.beams.run/docs/mcp/k8s-clusters/), `sre-mcp-<cluster>`.
+   [MCP app](https://www.beams.run/docs/mcp/k8s-clusters/), `k8s-mcp-<cluster>`.
    HolmesGPT's own Kubernetes and shell tools are off; its only route to a cluster is
-   `tsh mcp connect sre-mcp-<cluster>`.
+   `tsh mcp connect k8s-mcp-<cluster>`.
 4. **Writes need an approved request.** The Beam files an Access Request for the role
    `sre-agent-write` on one cluster's app, with every change in the reason. A person
    approves or denies it. An approval lasts at most 5 minutes (`sre-agent`'s
@@ -442,7 +442,7 @@ recreate the token, or the pod's next join attempt fails.
 | HolmesGPT says the write tools are missing | the request isn't approved yet, or the apply step was skipped. Check with the reviewer. |
 | A tool call fails with 401 | the API server doesn't accept the token: check the API server trust, and that the Application Service is v19. |
 | A tool call fails with 403 naming `teleport-oidc:bot-beam-<id>` | Kubernetes RBAC refused it: a namespace not in `remediateNamespaces`, or a Secret. |
-| Your own `kubectl` returns Forbidden | `sre-demo-operator` reaches only the `demo-*` namespaces, one at a time; a label selector doesn't change that, since Kubernetes RBAC scopes on the resource, not the selector. Use `kubectl config use-context kind-demo` for a cross-namespace view instead. |
+| Your own `kubectl` returns Forbidden | `sre-demo-operator` reaches only the `demo-*` namespaces, one at a time; a label selector doesn't change that, since Kubernetes RBAC scopes on the resource, not the selector. Use `kubectl config use-context kind-kind` for a cross-namespace view instead. |
 | `tctl` rejects a field, or a command returns nothing it should | a client/server version mismatch. Set `TELEPORT_TOOLS_VERSION=<version>` (from `tsh status`) and retry. |
 | `tsh beams add` fails with `cannot relogin in non-interactive session` / `limit exceeded; please try again later` | the real cause is the second line: a capacity limit on Beam creation, not an authentication problem. `poll-pagerduty.sh` already retries on its own next poll. If it persists, capacity may be exhausted in the phase's current region: rebuild it elsewhere with `tsh phase rm on-call-agent`, `tsh phase rm on-call-agent-tools`, then `tsh phase apply --region=<region> -f beams/on-call-agent.yaml`. |
 | `tsh beams ls --all` shows nothing even though Beams clearly exist | Beam visibility is gated by a delegation-chain expression on the Beam's own labels (its owner, a delegator, or a matching phase-owner trait), not a flat role grant, so even `cluster-admin` can't see a bot's Beams this way. Add the preset role `beam-admin` to your own user (and sign out and in again) to see and manage every Beam regardless of who created it. |
@@ -454,17 +454,17 @@ recreate the token, or the pod's next join attempt fails.
 pkill -f 'tbot start -c .*on-call-spawner'
 pkill -f 'poll-pagerduty.sh'
 pkill -f 'watch-approved.sh'
-kubectl delete namespace on-call-spawner --context kind-demo   # if you ran it unattended
+kubectl delete namespace on-call-spawner --context kind-kind   # if you ran it unattended
 tctl rm bot/on-call-spawner
 tctl rm token/on-call-spawner
 tctl rm token/on-call-spawner-k8s   # if you ran it unattended
 tsh phase rm on-call-agent
 tsh phase rm on-call-agent-tools
-helm uninstall teleport-sre-agent -n teleport-sre-agent --kube-context kind-demo
-tctl rm app/sre-mcp-demo
+helm uninstall teleport-sre-agent -n teleport-sre-agent --kube-context kind-kind
+tctl rm app/k8s-mcp-kind
 tctl rm app/pagerduty
 tctl rm app/pagerduty-trigger
-kind delete cluster --name demo
+kind delete cluster --name kind
 tctl rm role/sre-agent-write
 tctl rm role/sre-agent-approver
 tctl rm role/sre-agent
