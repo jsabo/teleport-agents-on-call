@@ -26,17 +26,10 @@ bot checks on a schedule, and a person only approves the fix.
 
 ## What you'll see
 
-1. You break a workload with `kubectl apply`, through Teleport: a container killed for
-   using too much memory, a volume that fills up, a typo in a ConfigMap name.
-2. You fire a stand-in alert (`fire-alert.sh`, until a real trigger such as PagerDuty or
-   AWS Security Hub replaces it). The spawner creates a Beam and starts the investigation
-   in it; nobody runs `tsh beams add` by hand.
-3. The Beam reads the cluster through Teleport, works out the root cause, and files a
-   Teleport Access Request naming the exact change.
-4. You approve it in the Teleport Web UI.
-5. The Beam makes that one change, and the workload is healthy again.
-6. The Beam expires on its own. The audit log shows every tool call, the request, and who
-   approved it, each tied to that one Beam's own identity, not to the spawner.
+Break a workload, fire an alert, and watch a fresh Beam diagnose it, file an Access
+Request naming the exact change, and, once you approve it, make that one change before
+expiring on its own. The full walkthrough with commands is in
+[Run the demo](#run-the-demo); here's the architecture:
 
 ```mermaid
 flowchart LR
@@ -254,8 +247,8 @@ Keep three windows open:
    tsh request review --approve --reason="<why>" <request ID>
    ```
 
-   The request expires after the time set in `sre-agent`'s `request.max_duration`
-   (`teleport/roles.yaml`), 5 minutes by default, approved or not.
+   Approve within the request's window (see [Limits](#limits)) or it expires and
+   you'll need to fire the alert again.
 
 4. **Apply.** Teleport gates SSH access to a Beam by delegation-chain ownership, not by
    role grants; only the spawner that created the Beam can open a session into it, so
@@ -321,9 +314,11 @@ a few times since a fresh PagerDuty connection can occasionally come up unauthen
 under concurrent load. This runs as a second, separate step in `spawner/apply-fix.sh`:
 the approved request's own resource scoping hides every app but the one cluster it
 named, so the Beam drops the request once the fix is verified and reconnects, this
-time with PagerDuty visible. One caveat: PagerDuty's `manage_incidents` tool bundles
-create, update and add_note into one name, so the Beam holding it could technically
-call the other two as well, accepted as the cost of PagerDuty's own tool design.
+time with PagerDuty visible.
+
+One caveat: PagerDuty's `manage_incidents` tool bundles create, update and add_note
+into one name, so the Beam holding it could technically call the other two as well,
+accepted as the cost of PagerDuty's own tool design.
 
 ### Run it unattended
 
@@ -416,8 +411,8 @@ recreate the token, or the pod's next join attempt fails.
    `tsh mcp connect k8s-mcp-<cluster>`.
 4. **Writes need an approved request.** The Beam files an Access Request for the role
    `sre-agent-write` on one cluster's app, with every change in the reason. A person
-   approves or denies it. An approval lasts at most 5 minutes (`sre-agent`'s
-   `request.max_duration` in `teleport/roles.yaml`).
+   approves or denies it; see [Limits](#limits) for how long the request and the access
+   it grants are valid.
 5. **Every call runs as the Beam, not the spawner.** Teleport adds a token for the caller
    to each request, valid for at most 10 minutes. The Kubernetes API sees
    `teleport-oidc:bot-beam-<id>` in the groups `teleport-oidc:<role>`, never the spawner's
@@ -492,11 +487,15 @@ if `tctl rm role/...` fails on your own roles.
 - Beam creation is rate-limited. The limit isn't published and isn't configurable from
   this repo; firing many incidents in a short burst, especially while testing, can hit
   it; see [Troubleshooting](#troubleshooting).
-- A Beam is [never reused](https://www.beams.run/docs/runtime/limits/). Every one expires
-  and is torn down automatically about 11 hours after it's created, whether or not
-  anything deletes it early. The spawner deletes each Beam as soon as it's done
-  applying a fix, purely so `tsh beams ls --all` only shows Beams still doing
-  something.
+- An approved request grants `sre-agent-write` for up to 5 minutes from when it was
+  filed (`sre-agent`'s `request.max_duration` in `teleport/roles.yaml`), whether
+  approved right away or on the last second; unapproved, it expires the same way and
+  the alert needs firing again.
+- A Beam is [never reused](https://www.beams.run/docs/runtime/limits/) and is torn down
+  automatically about 11 hours after it's created, whether or not anything deletes it
+  early.
+- The spawner deletes each Beam as soon as it's done applying a fix, purely so
+  `tsh beams ls --all` only shows Beams still doing something.
 
 ## Tested with
 
