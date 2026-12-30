@@ -38,14 +38,17 @@ flowchart LR
     spawner[Spawner bot<br/>never itself a Beam]
   end
   spawner -- tsh beams add --> tp[Teleport]
-  tp -- creates --> beam
+  spawner -- tsh beams exec --> tp
+  tp -- creates, runs commands in --> beam
   subgraph beamvm [Teleport Beam, one per alert]
     holmes[HolmesGPT]
   end
   beam -.-> holmes
   holmes -- tsh mcp connect --> tp
+  holmes -- model API --> tp
   you([You]) -- approve --> tp
-  tp -- tunnel opened from the cluster --> app
+  tp ~~~ app
+  app -- tunnel opened from the cluster --> tp
   subgraph k8s [Kubernetes cluster]
     app[Teleport Application Service] --> mcp[kubernetes-mcp-server]
     mcp -- the Beam's own Teleport token --> api[Kubernetes API and RBAC]
